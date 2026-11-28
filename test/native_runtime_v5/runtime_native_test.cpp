@@ -268,7 +268,18 @@ extern "C" int esp_elf_relocate(esp_elf_t* e,const uint8_t* b){
 extern "C" uintptr_t elf_remap_text(esp_elf_t* e,uintptr_t p){assert(e&&(p==rawBegin||p==rawBegin+textBytes-1));return codeBegin+(p-rawBegin);}
 extern "C" void esp_elf_deinit(esp_elf_t*){++unmaps;}
 
-extern "C" void runtime_fixture_app(){++apps;}
+extern "C" void runtime_fixture_app(){
+ const auto* rt=risc_runtime_get_api(1);
+ assert(rt && rt->struct_size>=RISC_RUNTIME_BOOT_PROVIDER_ABSENT_V1_SIZE && rt->boot_provider_absent);
+ assert(rt->boot_provider_absent("telemetry.broadcast"));
+ // No app policy grants test.dep. It still exists in the boot graph; refusal
+ // from acquire must never be mistaken for evidence of provider absence.
+ risc_runtime_capability_v1 grant{};grant.struct_size=sizeof(grant);
+ assert(!rt->acquire("test.dep",1,0,&grant) && !grant.slot && !grant.generation && !grant.api);
+ assert(!rt->boot_provider_absent("test.dep"));
+ assert(!rt->boot_provider_absent(nullptr) && !rt->boot_provider_absent(""));
+ ++apps;
+}
 extern "C" void runtime_fixture_dependency(unsigned event){
  if(event==1)++depStarts;else if(event==2)++depQuiesces;else if(event==3)++depStops;else assert(false);
 }

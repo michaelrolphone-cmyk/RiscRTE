@@ -204,6 +204,7 @@ class Runtime final {
   bool health(risc_runtime_health_v1*);
   bool monotonicMs(uint32_t*);
   bool acquire(const char*,uint32_t,uint64_t,risc_runtime_capability_v1*);
+  bool bootProviderAbsent(const char*) const;
   bool release(risc_runtime_capability_v1*);
   void yield(uint32_t);
   bool diagnostic(const char*);

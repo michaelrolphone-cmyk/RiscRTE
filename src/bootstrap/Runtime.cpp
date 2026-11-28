@@ -99,7 +99,8 @@ extern "C" const risc_runtime_api_v1* risc_runtime_get_api(uint32_t version) {
     [](){return currentRuntime && currentRuntime->initialDefault();},
     []()->int32_t{return currentRuntime?currentRuntime->serviceCheckpoint():RISC_RUNTIME_CHECKPOINT_CONTEXT;},
     [](uint64_t* token)->int32_t{if(token)*token=0;return currentRuntime?currentRuntime->sleepPrepare(token):RISC_RUNTIME_SLEEP_CONTEXT;},
-    [](uint64_t token)->int32_t{return currentRuntime?currentRuntime->sleepResume(token):RISC_RUNTIME_SLEEP_CONTEXT;}};
+    [](uint64_t token)->int32_t{return currentRuntime?currentRuntime->sleepResume(token):RISC_RUNTIME_SLEEP_CONTEXT;},
+    [](const char* cap){return currentRuntime && currentRuntime->bootProviderAbsent(cap);}};
   return version==1 && currentRuntime && currentRuntime->active() ? &api : nullptr;
 }
 extern "C" bool risc_runtime_reclaim_app_images() {
@@ -618,6 +619,14 @@ bool Runtime::appPolicies(JsonVariantConst value,JsonVariantConst suppliedManife
     if(!replacing)++policyCount_;
     appCatalogChanged();
   }
+  return true;
+}
+bool Runtime::bootProviderAbsent(const char* capability) const {
+  if (!active() || retained_ || registrationOpen_ || !capability) return false;
+  const size_t length=strnlen(capability,sizeof(drivers_[0].provides));
+  if (!length || length==sizeof(drivers_[0].provides)) return false;
+  for(size_t i=0;i<driverCount_;++i) if(!strcmp(drivers_[i].provides,capability)) return false;
+  for(size_t i=0;i<platformCount_;++i) if(!strcmp(platforms_[i].capability,capability)) return false;
   return true;
 }
 bool Runtime::acquire(const char* capability,uint32_t api,uint64_t instance,risc_runtime_capability_v1* out) {

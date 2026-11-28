@@ -139,6 +139,11 @@ typedef struct {
    * This grants no file authority and never relaxes CPU readiness checks. */
   int32_t (*sleep_prepare)(uint64_t *token);
   int32_t (*sleep_resume)(uint64_t token);
+  /* Positive proof that the boot graph configures no driver or platform
+   * provider with this exact capability name at any API version. Active owner
+   * only; false covers present, invalid and unknown. Never activates a provider,
+   * reads storage, or grants access. Not a query for built-in virtual services. */
+  bool (*boot_provider_absent)(const char* capability);
 } risc_runtime_api_v1;
 #define RISC_RUNTIME_CAPABILITIES_V1_SIZE (offsetof(risc_runtime_api_v1, release) + sizeof(((risc_runtime_api_v1*)0)->release))
 #define RISC_RUNTIME_BOOT_CONFIRM_V1_SIZE (offsetof(risc_runtime_api_v1, confirm_boot) + sizeof(((risc_runtime_api_v1*)0)->confirm_boot))
@@ -155,6 +160,7 @@ typedef struct {
 #define RISC_RUNTIME_INITIAL_DEFAULT_V1_SIZE (offsetof(risc_runtime_api_v1, initial_default) + sizeof(((risc_runtime_api_v1*)0)->initial_default))
 #define RISC_RUNTIME_SERVICE_CHECKPOINT_V1_SIZE (offsetof(risc_runtime_api_v1, service_checkpoint) + sizeof(((risc_runtime_api_v1*)0)->service_checkpoint))
 #define RISC_RUNTIME_SLEEP_V1_SIZE (offsetof(risc_runtime_api_v1, sleep_resume) + sizeof(((risc_runtime_api_v1*)0)->sleep_resume))
+#define RISC_RUNTIME_BOOT_PROVIDER_ABSENT_V1_SIZE (offsetof(risc_runtime_api_v1, boot_provider_absent) + sizeof(((risc_runtime_api_v1*)0)->boot_provider_absent))
 const risc_runtime_api_v1* risc_runtime_get_api(uint32_t version);
 #ifdef __cplusplus
 }
