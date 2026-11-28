@@ -319,6 +319,6 @@
   "test/RuntimeFileFixture.h": "df77a4dd03b54d5f7ce16d67f161b553785be97773519ebe72a18ac9718f6e03",
   "test/drivers/stubs/esp_dlfcn.h": "b3dccf49f0d673560d6793af41f075117711c362c57bc2463db3fe49605a6395",
   "test/native_worker_v5/PACKAGE_PINS.json": "b9cef8bbd5bd8416a2ce1080a0be372a965ecc98b47f2199e0cd3d73ac7b5e50",
-  "test/native_worker_v5/SOURCE_PINS.json": "1000dc2f66b40cd70f0b2fc7d643aa2aa9a29838c81cf72452bccfead9aed358",
+  "test/native_worker_v5/SOURCE_PINS.json": "0c911328f8b1055d2db488a77e97aeb56d0dcb639e2124ab5bbb187df22f6ff9",
   "test/run_native_runtime_v5.py": "623154d6b3240511095cc3b0355925393955383d267661a50b824d5a2c0ccf8a"
 }
