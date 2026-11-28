@@ -318,7 +318,7 @@
   "src/runtime/update/Version.h": "e6f3df0a6152e250dcc7056c075c07c3bf3c57c7f4a28e59c98ac0d409e122a7",
   "test/RuntimeFileFixture.h": "df77a4dd03b54d5f7ce16d67f161b553785be97773519ebe72a18ac9718f6e03",
   "test/drivers/stubs/esp_dlfcn.h": "b3dccf49f0d673560d6793af41f075117711c362c57bc2463db3fe49605a6395",
-  "test/native_worker_v5/PACKAGE_PINS.json": "e6e5a458e532c6c59859e4bd2016541231fd4469c83283e15e652a24e09db0d9",
+  "test/native_worker_v5/PACKAGE_PINS.json": "b9cef8bbd5bd8416a2ce1080a0be372a965ecc98b47f2199e0cd3d73ac7b5e50",
   "test/native_worker_v5/SOURCE_PINS.json": "1000dc2f66b40cd70f0b2fc7d643aa2aa9a29838c81cf72452bccfead9aed358",
   "test/run_native_runtime_v5.py": "623154d6b3240511095cc3b0355925393955383d267661a50b824d5a2c0ccf8a"
 }
