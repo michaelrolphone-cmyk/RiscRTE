@@ -1,0 +1,20 @@
+{
+  "id": "display-probe",
+  "kind": "application",
+  "requires": [
+    {
+      "capability": "display.output",
+      "api": 1
+    }
+  ],
+  "provides": [],
+  "files": [
+    {
+      "internal_path": "display-probe.elf",
+      "sd_path": "Packages/display-probe.elf",
+      "bytes": 4096,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "url": "https://example.invalid/host-fixtures/display-probe.elf"
+    }
+  ]
+}

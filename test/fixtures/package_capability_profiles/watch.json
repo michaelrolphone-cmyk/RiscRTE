@@ -1,0 +1,144 @@
+{
+  "device_label": "watch",
+  "qualification": "Declared software capabilities only; no hardware qualification.",
+  "sources": [
+    {
+      "path": "test/fixtures/watch/drivers/twatch_ble/manifest.json",
+      "sha256": "2b2f411af636ecd2198465159e4fefeb143010e82267f91173df8b864b67f2a5"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_board/manifest.json",
+      "sha256": "931fc2cdf00f53e262c0eb1c09d4e095eb171b3ac4463f85f8618202e07d8404"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_button/manifest.json",
+      "sha256": "cfb3c2260eddc768378cac0b96a98215dd347a71148be1bc0aa5e8aa7d56c187"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_gpio/manifest.json",
+      "sha256": "79ae4df3ec67eeba03285bd82a614372cfcef93e28d0a961719f0c8379852a6c"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_haptic/manifest.json",
+      "sha256": "e634f95c9e44625c6ff523d3ed1eee9127123e698177d1fa35377ca99a834627"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_i2c/manifest.json",
+      "sha256": "2b689de3c8219cbafaeb3420903470f7a04542604c5803341217345d580ff5c8"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_i2c_touch/manifest.json",
+      "sha256": "42679824c06e6345a162782610b90decef2af341909157a21ba5484e20b8e0ba"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_imu/manifest.json",
+      "sha256": "37b943488a4bddc78bce678f83045fda5dc08ef50887a6084eeb2d3da9a00043"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_ir/manifest.json",
+      "sha256": "219d15c54533275310dec47e20e9abea588c1f1d66750778374613c0aa0e9909"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_lora/manifest.json",
+      "sha256": "e229e0685536b8b257ab53e32dcc6d21406050b25cfe62742f361b23fea1a123"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_mic/manifest.json",
+      "sha256": "1b07cfc8e21924fc704bd7a074faae3a6ab0d1cb1f6972ed42270c5419603ed5"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_panel/manifest.json",
+      "sha256": "ea0ab8b8167ec1dd172ed3fb947263842167f4aa2a511e81d8508f402a5e985c"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_pmu/manifest.json",
+      "sha256": "ecb52c0d80c40581e497d8ffc66e3e5c6dc060f104a996b9c89b30f641bed05b"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_rtc/manifest.json",
+      "sha256": "77163b08966f8d2c11d7699ed662b7fb6a12d69eb9f39e1530e16bc37b7aa310"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_speaker/manifest.json",
+      "sha256": "5e45b9b821689692ba1feb30c737c82a41f6bb68d7543fc4767f7550ebd7d45d"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_touch/manifest.json",
+      "sha256": "7ed8fd18ea919cfef693b7903f4e303b38225bcb4109c17bd50a3813d9f53ba9"
+    },
+    {
+      "path": "test/fixtures/watch/drivers/twatch_wifi/manifest.json",
+      "sha256": "8b3af9f20cc0db4ebf6aa074e2d490db7fe1b9ec8da5d8b4fc71272ac32bccd0"
+    }
+  ],
+  "capabilities": [
+    {
+      "capability": "audio.input",
+      "api": 1
+    },
+    {
+      "capability": "audio.output",
+      "api": 1
+    },
+    {
+      "capability": "bluetooth.hci",
+      "api": 1
+    },
+    {
+      "capability": "board.battery",
+      "api": 1
+    },
+    {
+      "capability": "display.output",
+      "api": 1
+    },
+    {
+      "capability": "gpio.bank",
+      "api": 1
+    },
+    {
+      "capability": "haptic.effect",
+      "api": 1
+    },
+    {
+      "capability": "hardware.catalog",
+      "api": 1
+    },
+    {
+      "capability": "i2c.bus",
+      "api": 1
+    },
+    {
+      "capability": "i2c.bus.touch",
+      "api": 1
+    },
+    {
+      "capability": "input.navigation",
+      "api": 1
+    },
+    {
+      "capability": "input.touch.raw",
+      "api": 1
+    },
+    {
+      "capability": "ir.transmit",
+      "api": 1
+    },
+    {
+      "capability": "motion.accel",
+      "api": 1
+    },
+    {
+      "capability": "net.wifi",
+      "api": 1
+    },
+    {
+      "capability": "radio.lora",
+      "api": 2
+    },
+    {
+      "capability": "rtc.clock",
+      "api": 2
+    }
+  ]
+}
