@@ -77,8 +77,9 @@ int main(int argc,char** argv){
   lookup(argv[i],NULL,input.payload,present,"uncached");
   esp_dl_image_cache* cache=esp_dl_image_cache_create();assert(cache);
   lookup(argv[i],&cache,input.payload,present,"cache-miss");
-  lookup(argv[i],&cache,input.payload,present,"cache-hit");
-  assert(parses==before+2 && loads==started+3);
+  const bool oversized=input.size>ESP_DL_IMAGE_CACHE_BYTES;
+  lookup(argv[i],&cache,input.payload,present,oversized?"cache-bypass":"cache-hit");
+  assert(parses==before+(oversized?3:2) && loads==started+3);
   esp_dl_image_cache_destroy(cache);esp_elf_close(&input);assert(!allocations);
  }
  assert(aliases);(void)argv[2];return 0;

@@ -1,4 +1,5 @@
 #include "runtime/storage/StorageWorker.h"
+#include "ports/esp32s3/PackageCustody.h"
 #include <cassert>
 #include <thread>
 #include <mutex>
@@ -17,14 +18,35 @@ struct Fixture {
 };
 int main(){
  RiscStorage::Worker w;Fixture f;assert(w.bind(Fixture::run,&f)==0);
+ struct Volume {
+  RiscStorage::Worker& mailbox;
+  struct {uint64_t session=0,operation=0;bool retained=false,file=false,directory=false;} bridge{};
+  struct {
+   bool open=false, fault=false;
+   bool exitSafe()const{return !open&&!fault;}
+   bool retained()const{return fault;}
+  } files{};
+ } volume{w};
+ auto safe=[&](){return RiscPackageVolume::canContinue(volume,false);};
+ assert(safe());volume.bridge.session=10;
+ volume.files.open=true;assert(!safe());
+ volume.bridge.directory=true;assert(safe()&&!volume.files.exitSafe());
+ volume.files.fault=true;assert(!safe());volume.files.fault=false;
+ volume.bridge.retained=true;assert(!safe());volume.bridge.retained=false;
+ volume.bridge.session=0;assert(!safe());volume.bridge.session=10;
  char request[]="copied before dispatch",result[64]{};uint64_t token=0;uint32_t size=0;int32_t status=0;
  assert(w.submit(request,sizeof(request),&token)==0);const uint64_t first=token;
+ assert(!safe());volume.bridge.operation=token+1;assert(!safe());
+ volume.bridge.operation=token;assert(safe());
+ assert(!RiscPackageVolume::canContinue(volume,true));
  memset(request,'X',sizeof(request));std::thread worker([&](){assert(w.workerStep());});f.wait();
+ assert(safe());volume.bridge.session=0;assert(!safe());volume.bridge.session=10;
  // A deliberately stalled storage operation leaves owner/UI work responsive.
  for(unsigned frames=0;frames<10000;++frames)assert(w.collect(token,result,sizeof(result),&size,&status)==RISC_STORAGE_WORK_PENDING);
  assert(w.unbind()==RISC_STORAGE_WORK_BUSY);assert(w.cancel(token)==RISC_STORAGE_WORK_PENDING);
  assert(w.unbind()==RISC_STORAGE_WORK_BUSY);f.release();worker.join();
  assert(w.cancel(token)==RISC_STORAGE_WORK_CANCELLED);assert(w.idle());
+ assert(!safe());volume.bridge.operation=0;assert(safe());
  assert(w.collect(first,result,sizeof(result),&size,&status)==RISC_STORAGE_WORK_INVALID);
  for(unsigned i=0;i<1000;++i){
   strcpy(request,"next generation");assert(w.submit(request,16,&token)==0&&token>first);

@@ -120,6 +120,9 @@ RiscBoot::Port nativePort(RiscBoot::Port port){
 #endif
     ;};
 #endif
+#if RISC_NATIVE_SETTINGS_LIFECYCLE && RISC_NATIVE_SETTINGS_ENTRY_WINDOW
+  port.nativeEntryPending=RiscCpu::NativeSettingsLifecycle::continuing;
+#endif
   return port;
 }
 
@@ -194,7 +197,7 @@ bool appExitSafe(){return RiscCpu::NativeSerialFiles::custodySafe() && RiscCpu::
   ;}
 bool providerStorageSafe(){return RiscCpu::NativeSerialFiles::custodySafe() && RiscCpu::NativeRuntimeFiles::custodySafe() &&
 #if RISC_NATIVE_PACKAGE_VOLUME
- RiscPackageVolume::exitSafe() &&
+ RiscPackageVolume::custodySafe() &&
 #endif
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
  (RiscCpu::NativeSettingsLifecycle::continuing()?cpu.nativeDiscoveryProviderSafe():cpu.providerStorageSafe())
@@ -209,7 +212,14 @@ bool providerStorageSafe(){return RiscCpu::NativeSerialFiles::custodySafe() && R
  && RiscAppData::custodySafe()
 #endif
  ;}
-bool restartSafe(){return RiscCpu::NativeSerialFiles::exitSafe() && RiscCpu::NativeRuntimeFiles::exitSafe() && cpu.restartResourcesSafe()
+bool packageIdle(){
+#if RISC_NATIVE_PACKAGE_VOLUME
+ return RiscPackageVolume::exitSafe();
+#else
+ return true;
+#endif
+}
+bool restartSafe(){return packageIdle() && RiscCpu::NativeSerialFiles::exitSafe() && RiscCpu::NativeRuntimeFiles::exitSafe() && cpu.restartResourcesSafe()
 #if RISC_NATIVE_FILE_SOURCE
  && RiscFileSource::resetSafe()
 #endif
@@ -221,7 +231,7 @@ bool restartSafe(){return RiscCpu::NativeSerialFiles::exitSafe() && RiscCpu::Nat
 #endif
  ;}
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
-bool updateStorageSafe(){return providerStorageSafe() && RiscCpu::NativeSettingsLifecycle::exitSafe();}
+bool updateStorageSafe(){return packageIdle() && providerStorageSafe() && RiscCpu::NativeSettingsLifecycle::exitSafe();}
 bool nativeOwnerCheckpoint(bool admitNew){return RiscCpu::NativeSettingsLifecycle::checkpoint(admitNew);}
 bool nativeDiscoveryCheckpoint(){return RiscCpu::NativeSettingsLifecycle::discoveryCheckpoint();}
 bool nativeSettingsShutdown(){return RiscCpu::NativeSettingsLifecycle::shutdown();}
