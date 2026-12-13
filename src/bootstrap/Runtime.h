@@ -141,6 +141,10 @@ struct Port {
   // stop disables transport admission before native provider grants are released.
   bool (*serialFilesStop)()=nullptr;
 #endif
+#if RISC_NATIVE_SETTINGS_LIFECYCLE
+  // Opt in to a bounded first-entry discovery window. Pure owner RAM query.
+  bool (*nativeEntryPending)()=nullptr;
+#endif
 };
 class Runtime final {
  public:

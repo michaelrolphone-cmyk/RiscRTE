@@ -1914,6 +1914,7 @@ bool Runtime::appExitBarrier(bool exiting) {
     context.appPolicy_=nullptr;context.fileOpen_={};
     for(auto& grant:context.appGrants_)grant.live=false;
   };
+  if(invocation_->active_)RISC_STAGE_LOG("app retention file=%s reason=%s",invocation_->current_,reason);
   fence(mainInvocation_);if(foreground_)fence(*foreground_);
   residentContinuation_[0]=0;residentTransferFileOpen_={};
   retained_=true;
@@ -2043,6 +2044,35 @@ bool Runtime::runOne(const char* name) {
     failureBreadcrumb(RISC_FAILURE_PHASE_MAIN,name);
     initialDefaultInvocation_=invocation_==&mainInvocation_ && invocation_->defaultRunning_ && !firstDefaultStarted_;
     if(initialDefaultInvocation_)firstDefaultStarted_=true;
+#if RISC_NATIVE_SETTINGS_LIFECYCLE
+    // A resident host can keep its first data grant until shutdown. Give an
+    // accepted discovery a grant-free checkpoint before that host acquires
+    // data. Collect one initial maintenance sweep too, so the first export
+    // does not compete with the host's own SD-backed provider acquisition.
+    // A deadline never grants authority or clears pending custody.
+    if(initialDefaultInvocation_ && port_.nativeEntryPending && port_.nativeDiscoveryCheckpoint &&
+       port_.monotonicMs && port_.delay) {
+      uint32_t started=0,now=0;
+      if(port_.monotonicMs(&started)) {
+        constexpr uint32_t budgetMs=7500,stepMs=2;
+        bool sweep=false;
+        for(unsigned step=0;step<budgetMs/stepMs+1;++step) {
+          if(!step)serviceNativeSettings(true);
+          else yield(stepMs);
+          if(retained_)return false;
+          if(!port_.monotonicMs(&now) || now-started>=budgetMs)break;
+          if(!port_.nativeEntryPending() && !sweep){
+            sweep=true;
+            serviceNativeSettings();
+            if(retained_)return false;
+          }
+          if(!port_.nativeEntryPending())break;
+        }
+        RISC_STAGE_LOG("settings entry window elapsed_ms=%u pending=%u",
+                       unsigned(now-started),unsigned(port_.nativeEntryPending()));
+      }
+    }
+#endif
     entry();
     if(sleepToken_) {
       retained_=true;fail("native sleep transaction abandoned; restart required");
