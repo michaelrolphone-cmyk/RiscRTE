@@ -1,6 +1,7 @@
 #include "NativePackageVolume.h"
 #if RISC_NATIVE_PACKAGE_VOLUME
 #include "NativeAppData.h"
+#include "PackageCustody.h"
 #include "NativeAppDataMount.h"
 #include "NativeRadioResources.h"
 #include <freertos/FreeRTOS.h>
@@ -74,7 +75,14 @@ bool initialize(){
 }
 risc_internal_package_volume_v1 api={1,sizeof(api),nullptr,nullptr,[](void*){return exitSafe();}};
 }
-bool exitSafe(){return !prepared||(!workspace->bridge.retained&&!workspace->bridge.session&&workspace->mailbox.idle()&&workspace->files.exitSafe()&&!workspace->files.retained());}
+bool custodySafe(){
+ return !prepared || (owner() && canContinue(*workspace,RiscAppDataMount::retained()));
+}
+bool exitSafe(){
+ return !prepared || (owner() && !workspace->bridge.session && workspace->mailbox.idle() &&
+        !workspace->bridge.operation && !workspace->bridge.retained &&
+        workspace->files.exitSafe() && !workspace->files.retained());
+}
 bool bind(RiscBoot::Runtime&r,bool(*ownerFn)()){
  ownerTask=ownerFn;if(!initialize())return false;
  api.volume=&volume.base.base.fs.state.prepared.base.sleep.terminal.power.volume.base;

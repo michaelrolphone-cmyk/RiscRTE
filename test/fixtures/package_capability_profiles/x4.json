@@ -1,0 +1,215 @@
+{
+  "device_label": "x4",
+  "qualification": "Declared software capabilities only; no hardware qualification.",
+  "sources": [
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "alarm/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "battery-telem/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "battery/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "ble-telem/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "ble/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "board/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "broadcast/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "buttons/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "contexts/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "hid/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "i2c/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "iq/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "light/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "panel/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "power/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "rtc/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "sd/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "sensors/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "touch/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "upd-app/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "upd-fw/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "usb-msc/manifest.json"
+    },
+    {
+      "path": "test/fixtures/x4_shared_ui_metadata.json",
+      "sha256": "3e90c12a2762ba3f5d9b3748b7b0b123f24ec893bd193f3150fd41796054b7e8",
+      "entry": "wifi/manifest.json"
+    }
+  ],
+  "capabilities": [
+    {
+      "capability": "alarm.service",
+      "api": 2
+    },
+    {
+      "capability": "bluetooth.hci",
+      "api": 1
+    },
+    {
+      "capability": "bluetooth.hid",
+      "api": 1
+    },
+    {
+      "capability": "bluetooth.sensors",
+      "api": 1
+    },
+    {
+      "capability": "bluetooth.telemetry",
+      "api": 1
+    },
+    {
+      "capability": "board.battery",
+      "api": 1
+    },
+    {
+      "capability": "board.power.ready",
+      "api": 1
+    },
+    {
+      "capability": "contexts.service",
+      "api": 1
+    },
+    {
+      "capability": "display.frontlight",
+      "api": 1
+    },
+    {
+      "capability": "display.output",
+      "api": 1
+    },
+    {
+      "capability": "i2c.bus",
+      "api": 1
+    },
+    {
+      "capability": "input.navigation",
+      "api": 1
+    },
+    {
+      "capability": "input.touch.raw",
+      "api": 1
+    },
+    {
+      "capability": "net.wifi",
+      "api": 1
+    },
+    {
+      "capability": "radio.iq",
+      "api": 1
+    },
+    {
+      "capability": "rtc.clock",
+      "api": 2
+    },
+    {
+      "capability": "sensor.telemetry",
+      "api": 1
+    },
+    {
+      "capability": "software.update.apps",
+      "api": 1
+    },
+    {
+      "capability": "software.update.firmware",
+      "api": 1
+    },
+    {
+      "capability": "storage.volume",
+      "api": 1
+    },
+    {
+      "capability": "telemetry.broadcast",
+      "api": 1
+    },
+    {
+      "capability": "usb.device.msc",
+      "api": 1
+    },
+    {
+      "capability": "x4.power",
+      "api": 1
+    }
+  ]
+}
