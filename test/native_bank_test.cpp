@@ -44,6 +44,10 @@ static const char* unavailableImport=nullptr;
 // Resolver availability is the native I/O boundary in this adapter harness.
 // The separate scoped-loader suite exercises the real target resolver table.
 #if RISC_NATIVE_ESP_IDF
+// This bank fixture selects ABI 2. Its resolver has no worker ABI 5
+// implementations. Do not alias the ABI 2 import set into a worker policy.
+extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v5(
+    const char*,uint32_t){return false;}
 extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v2(
 #else
 extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v1(

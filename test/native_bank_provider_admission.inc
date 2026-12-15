@@ -189,6 +189,11 @@ static void nativeProviderAdmission(const char* directory,unsigned custodyLoss=0
  auto wrongCohort=policy;wrongCohort.osCpuAbi=3-policy.osCpuAbi;
  assert(!nativeProviderPolicyValid(wrongCohort));
  assert(!admitElf(nativeElf.data(),nativeElf.size(),ElfRole::Driver,&wrongCohort));
+#if RISC_NATIVE_ESP_IDF
+ wrongCohort.osCpuAbi=5;
+ assert(!nativeProviderPolicyValid(wrongCohort));
+ assert(!admitElf(nativeElf.data(),nativeElf.size(),ElfRole::Driver,&wrongCohort));
+#endif
  wrongCohort.osCpuAbi=99;
  assert(!admitElf(nativeElf.data(),nativeElf.size(),ElfRole::Driver,&wrongCohort));
  assert(!admitElf(nativeElf.data(),nativeElf.size(),ElfRole::Either,&policy));

@@ -63,6 +63,8 @@ def verify(header):
                                                'bool (*sleep_prepare)(uint64_t *token);')
         sleep_resume_signature = replace_once(source, 'int32_t (*sleep_resume)(uint64_t token);',
                                               'int32_t (*sleep_resume)(uint32_t token);')
+        provider_signature = replace_once(source, 'bool (*boot_provider_absent)(const char* capability);',
+                                          'bool (*boot_provider_absent)(char* capability);')
         sleep_order = replace_once(source, '(*sleep_prepare)', '(*swapped_sleep)')
         sleep_order = replace_once(sleep_order, '(*sleep_resume)', '(*sleep_prepare)')
         sleep_order = replace_once(sleep_order, '(*swapped_sleep)', '(*sleep_resume)')
@@ -75,7 +77,8 @@ def verify(header):
             ('grant-layout', grant, 'risc_runtime_capability_v1.struct_size size'),
             ('prefix-order', prefix, 'risc_runtime_api_v1.health offset'),
             ('suffix-order', suffix, 'launch failure follows host control'),
-            ('unknown-suffix', extra, 'fifteen pointer suffixes only'),
+            ('unknown-suffix', extra, 'sixteen pointer suffixes only'),
+            ('provider-query-signature', provider_signature, 'provider query signature'),
             ('suffix-signature', signature, 'initial default signature'),
             ('checkpoint-signature', checkpoint_signature, 'service checkpoint signature'),
             ('checkpoint-order', checkpoint_order, 'initial default follows launch failure'),
@@ -99,11 +102,11 @@ def verify(header):
                 raise
         else:
             raise AssertionError('Changed frozen consumer header unexpectedly accepted')
-        return 12
+        return 13
 
 
 if __name__ == '__main__':
     import sys
     rejected = verify(sys.argv[1])
-    print('Frozen legacy Runtime header and every field/size plus fifteen '
+    print('Frozen legacy Runtime header and every field/size plus sixteen '
           'append-only callback suffixes verified; ' + str(rejected) + ' ABI drift controls rejected')
