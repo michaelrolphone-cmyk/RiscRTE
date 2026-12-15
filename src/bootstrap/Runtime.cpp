@@ -18,6 +18,10 @@ extern "C" const char risc_platform_capacity[]=RISC_PLATFORM_CAPACITY_MARKER;
 #include "runtime/update/CohortMigration.h"
 #include "runtime/update/NativeAppDataExportPolicyV1.h"
 #include "runtime/update/NativeAppDataExportPolicyV2.h"
+#ifdef RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+#include "runtime/update/NativeProviderKeyPolicyV1.h"
+#include RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+#endif
 #include "runtime/resources/ScopedBufferWipe.h"
 #include <RiscDiagnosticSourceV1.h>
 #include <esp_dlfcn.h>

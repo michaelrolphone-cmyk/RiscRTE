@@ -10,6 +10,25 @@ concurrency:
   group: integration-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  provider-key-admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        selected: [0, 1]
+        sanitize: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Provider delegation and existing storage ownership
+        env:
+          TEST_PROVIDER_KEY: ${{ matrix.selected }}
+          SANITIZE: ${{ matrix.sanitize }}
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: bash test/run_app_data_export_runtime_test.sh
   host-tests:
     name: Host tests (${{ matrix.shard }})
     strategy:
