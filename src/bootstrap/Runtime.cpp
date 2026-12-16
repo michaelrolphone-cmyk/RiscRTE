@@ -18,6 +18,10 @@ extern "C" const char risc_platform_capacity[]=RISC_PLATFORM_CAPACITY_MARKER;
 #include "runtime/update/CohortMigration.h"
 #include "runtime/update/NativeAppDataExportPolicyV1.h"
 #include "runtime/update/NativeAppDataExportPolicyV2.h"
+#ifdef RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+#include "runtime/update/NativeProviderKeyPolicyV1.h"
+#include RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+#endif
 #include "runtime/resources/ScopedBufferWipe.h"
 #include <RiscDiagnosticSourceV1.h>
 #include <esp_dlfcn.h>
@@ -77,30 +81,31 @@ bool keyValueKey(const char* key) {
 }
 extern "C" const risc_runtime_api_v1* risc_runtime_get_api(uint32_t version) {
   static const risc_runtime_api_v1 api={1,sizeof(api),
-    [](risc_runtime_health_v1* h){return currentRuntime && currentRuntime->health(h);},
+    [](risc_runtime_health_v1* h){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->health(h);},
     [](uint32_t ms){if(currentRuntime) currentRuntime->yield(ms);},
-    [](const char* line){return currentRuntime && currentRuntime->diagnostic(line);},
-    [](const char* path){return currentRuntime && currentRuntime->launch(path);},
-    [](const char* cap,uint32_t version,uint64_t instance,risc_runtime_capability_v1* out){return currentRuntime && currentRuntime->acquire(cap,version,instance,out);},
-    [](risc_runtime_capability_v1* grant){return currentRuntime && currentRuntime->release(grant);},
-    [](){return currentRuntime && currentRuntime->confirmBoot();},
-    [](){return currentRuntime && currentRuntime->retainInvocation();},
+    [](const char* line){return currentRuntime && !currentRuntime->observing() && currentRuntime->diagnostic(line);},
+    [](const char* path){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->launch(path);},
+    [](const char* cap,uint32_t version,uint64_t instance,risc_runtime_capability_v1* out){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->acquire(cap,version,instance,out);},
+    [](risc_runtime_capability_v1* grant){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->release(grant);},
+    [](){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->confirmBoot();},
+    [](){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->retainInvocation();},
     [](uint32_t id,uint32_t phase,uint32_t value)->uint32_t {
-      return currentRuntime && currentRuntime->active() ? RiscPerf::interaction(id,phase,value) : 0;
+      return currentRuntime && !currentRuntime->observationCall() && currentRuntime->active() ? RiscPerf::interaction(id,phase,value) : 0;
     },
-    [](risc_stream_client_v1* out){return currentRuntime && currentRuntime->streamClient(out);},
-    [](){return currentRuntime && currentRuntime->launchDefault();},
-    [](risc_resident_client_v1* out){return currentRuntime && currentRuntime->residentClient(out);},
-    [](risc_failure_evidence_client_v1* out){return currentRuntime && currentRuntime->failureEvidenceClient(out);},
-    [](risc_diagnostic_checkpoint_client_v1* out){return currentRuntime && currentRuntime->diagnosticCheckpointClient(out);},
-    [](uint32_t* out){return currentRuntime && currentRuntime->monotonicMs(out);},
-    [](){return currentRuntime && currentRuntime->exitRequested();},
-    [](risc_runtime_launch_failure_v1* out){return currentRuntime && currentRuntime->takeLaunchFailure(out);},
-    [](){return currentRuntime && currentRuntime->initialDefault();},
-    []()->int32_t{return currentRuntime?currentRuntime->serviceCheckpoint():RISC_RUNTIME_CHECKPOINT_CONTEXT;},
-    [](uint64_t* token)->int32_t{if(token)*token=0;return currentRuntime?currentRuntime->sleepPrepare(token):RISC_RUNTIME_SLEEP_CONTEXT;},
-    [](uint64_t token)->int32_t{return currentRuntime?currentRuntime->sleepResume(token):RISC_RUNTIME_SLEEP_CONTEXT;}};
-  return version==1 && currentRuntime && currentRuntime->active() ? &api : nullptr;
+    [](risc_stream_client_v1* out){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->streamClient(out);},
+    [](){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->launchDefault();},
+    [](risc_resident_client_v1* out){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->residentClient(out);},
+    [](risc_failure_evidence_client_v1* out){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->failureEvidenceClient(out);},
+    [](risc_diagnostic_checkpoint_client_v1* out){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->diagnosticCheckpointClient(out);},
+    [](uint32_t* out){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->monotonicMs(out);},
+    [](){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->exitRequested();},
+    [](risc_runtime_launch_failure_v1* out){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->takeLaunchFailure(out);},
+    [](){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->initialDefault();},
+    []()->int32_t{return currentRuntime && !currentRuntime->observationCall()?currentRuntime->serviceCheckpoint():RISC_RUNTIME_CHECKPOINT_CONTEXT;},
+    [](uint64_t* token)->int32_t{if(token)*token=0;return currentRuntime && !currentRuntime->observationCall()?currentRuntime->sleepPrepare(token):RISC_RUNTIME_SLEEP_CONTEXT;},
+    [](uint64_t token)->int32_t{return currentRuntime && !currentRuntime->observationCall()?currentRuntime->sleepResume(token):RISC_RUNTIME_SLEEP_CONTEXT;},
+    [](const char* cap){return currentRuntime && !currentRuntime->observationCall() && currentRuntime->bootProviderAbsent(cap);}};
+  return version==1 && currentRuntime && currentRuntime->apiVisible() ? &api : nullptr;
 }
 extern "C" bool risc_runtime_reclaim_app_images() {
 #if RISC_APP_IMAGE_CACHE
@@ -127,6 +132,10 @@ namespace RiscBoot {
 #include "StorageFilesRuntime.inc"
 #endif
 Runtime::~Runtime() {
+#if defined(RISC_NATIVE_ESP_IDF) && RISC_NATIVE_ESP_IDF && defined(RISC_CPU_SCOPE_V5_CANDIDATE) && RISC_CPU_SCOPE_V5_CANDIDATE == 1
+  for(const auto& owner:nativeOwners_)
+    if(owner.state!=RuntimePackages::DeviceProviderExecutorV2::NativeState::Empty)std::abort();
+#endif
 #if RISC_NATIVE_SERIAL_FILES
   if(nativeFilesState_==NativeFilesState::Parked ? !stopNativeFiles() : !releaseNativeFiles())std::abort();
 #endif
@@ -257,8 +266,9 @@ bool Runtime::registerPlatform(const char* capability,uint32_t api,Scope scope,u
 bool Runtime::validateGraph() {
   bool edges[MaxDrivers][MaxDrivers]{};
   for(size_t i=0;i<driverCount_;++i) {
-    Driver& d=drivers_[i];
+    Driver& d=drivers_[i];if(d.installedRetired)continue;
     for(size_t j=0;j<i;++j) {
+      if(drivers_[j].installedRetired)continue;
       if (!strcmp(d.id,drivers_[j].id) && (strcmp(d.version,drivers_[j].version) || strcmp(d.elf,drivers_[j].elf))) return fail("package instances disagree on artifact/version");
       if ((!strcmp(d.id,drivers_[j].id) && (!d.instance || !drivers_[j].instance)) ||
           (d.instance && d.instance==drivers_[j].instance)) return fail("duplicate package singleton/hardware owner");
@@ -329,7 +339,7 @@ bool Runtime::validateGraph() {
       if (!strncmp(req.capability,"platform.",9) || !strcmp(req.capability,"spi.bus")) return fail("missing scoped trusted platform provider");
       if(hw && !wanted) return fail("hardware dependency requires explicit instance binding");
       int found=-1;
-      for(size_t j=0;j<driverCount_;++j) if(drivers_[j].api==req.api && !strcmp(drivers_[j].provides,req.capability) && ((!wanted && !explicitlyBound) || drivers_[j].instance==wanted)) {
+      for(size_t j=0;j<driverCount_;++j) if(!drivers_[j].installedRetired&&drivers_[j].api==req.api && !strcmp(drivers_[j].provides,req.capability) && ((!wanted && !explicitlyBound) || drivers_[j].instance==wanted)) {
         if(found>=0) return fail("ambiguous dependency");
         found=static_cast<int>(j);
       }
@@ -347,10 +357,10 @@ bool Runtime::validateGraph() {
   }
   // Source access is a loader dependency, not an extra capability passed to
   // the provider. Keep the entire mount closure internal, even with fallback.
-  for(size_t i=0;i<driverCount_;++i)if(drivers_[i].sourcePath[0]) {
+  for(size_t i=0;i<driverCount_;++i)if(!drivers_[i].installedRetired&&drivers_[i].sourcePath[0]) {
     auto& d=drivers_[i];d.sourceDriver=-1;
     for(size_t j=0;j<driverCount_;++j)
-      if(drivers_[j].instance==d.sourceVolume && drivers_[j].api==1 &&
+      if(!drivers_[j].installedRetired&&drivers_[j].instance==d.sourceVolume && drivers_[j].api==1 &&
          !strcmp(drivers_[j].provides,d.sourceFiles?"storage.files":"storage.volume")) {
         if(d.sourceDriver>=0)return fail("ambiguous driver image source");
         d.sourceDriver=int(j);
@@ -360,7 +370,7 @@ bool Runtime::validateGraph() {
   // Bounded transitive closure catches every cycle before ANY ELF entry point.
   for(size_t k=0;k<driverCount_;++k) for(size_t i=0;i<driverCount_;++i) for(size_t j=0;j<driverCount_;++j) edges[i][j]=edges[i][j] || (edges[i][k] && edges[k][j]);
   for(size_t i=0;i<driverCount_;++i) if(edges[i][i]) return fail("driver dependency cycle");
-  for(size_t i=0;i<driverCount_;++i)if(drivers_[i].sourceDriver>=0) {
+  for(size_t i=0;i<driverCount_;++i)if(!drivers_[i].installedRetired&&drivers_[i].sourceDriver>=0) {
     const size_t source=size_t(drivers_[i].sourceDriver);
     for(size_t j=0;j<driverCount_;++j)
       if((j==source || edges[source][j]) && drivers_[j].sourceDriver>=0)
@@ -599,7 +609,7 @@ bool Runtime::appPolicies(JsonVariantConst value,JsonVariantConst suppliedManife
           if (!strcmp(capability,"storage.preferences"))return fail("preference store broker unavailable");
           if (!strcmp(capability,"storage.key-value.atomic"))return fail("atomic key-value broker unavailable");
           if (!strncmp(capability,"platform.",9) || !strcmp(capability,"spi.bus") || !strcmp(capability,"hardware.device")) return fail("raw platform capability denied to app");
-          for (size_t d=0;d<driverCount_;++d) if (!strcmp(drivers_[d].provides,capability) && drivers_[d].api==grant.api && (!grant.instance || drivers_[d].instance==grant.instance)) {
+          for (size_t d=0;d<driverCount_;++d) if (!drivers_[d].installedRetired && !strcmp(drivers_[d].provides,capability) && drivers_[d].api==grant.api && (!grant.instance || drivers_[d].instance==grant.instance)) {
             if (grant.driver>=0) return fail("ambiguous app provider");
             grant.driver=static_cast<PolicyIndex>(d);
           }
@@ -614,6 +624,14 @@ bool Runtime::appPolicies(JsonVariantConst value,JsonVariantConst suppliedManife
     if(!replacing)++policyCount_;
     appCatalogChanged();
   }
+  return true;
+}
+bool Runtime::bootProviderAbsent(const char* capability) const {
+  if (!active() || retained_ || registrationOpen_ || !capability) return false;
+  const size_t length=strnlen(capability,sizeof(drivers_[0].provides));
+  if (!length || length==sizeof(drivers_[0].provides)) return false;
+  for(size_t i=0;i<driverCount_;++i) if(!strcmp(drivers_[i].provides,capability)) return false;
+  for(size_t i=0;i<platformCount_;++i) if(!strcmp(platforms_[i].capability,capability)) return false;
   return true;
 }
 bool Runtime::acquire(const char* capability,uint32_t api,uint64_t instance,risc_runtime_capability_v1* out) {
@@ -1248,7 +1266,7 @@ bool Runtime::prepare(const char* root) {
   if(installation_ && !reserveInstalledApps(MaxAppPolicies))return fail("installed registry reservation failed");
   return true;
 }
-bool Runtime::readRuntimeImage(const char* name,RuntimeFileImage& image,size_t expected,bool pinned) {
+bool Runtime::readRuntimeImage(const char* name,RuntimeFileImage& image,size_t expected,bool pinned,bool allowEnvelope) {
   struct Context {Runtime* runtime;std::chrono::steady_clock::time_point start,lastYield;size_t sinceYield=0;};
   const auto now=std::chrono::steady_clock::now();Context context{this,now,now,0};
   RuntimeFileImage::Hooks hooks{
@@ -1298,20 +1316,34 @@ bool Runtime::readRuntimeImage(const char* name,RuntimeFileImage& image,size_t e
 #endif
     };
   }
-  const bool ok=image.read(metadataSource(),name,hooks,expected);
+  const bool ok=image.read(metadataSource(),name,hooks,expected,8u*1024u*1024u,allowEnvelope&&!pinned);
   if(image.retained){retainedNativeProviderRead_=image.handle?image.handle:UINT32_MAX;retainedNativeProviderBytes_=image.bytes;metadataCloseRetained_=true;}
   errno=image.error;return ok;
+}
+bool Runtime::ordinaryImageEnvelopeAllowed(const char* name) const {
+  if(!name || !*name)return false;
+  bool ordinary=!strcmp(name,default_);
+  for(size_t i=0;i<policyCount_;++i)if(!strcmp(name,policies_[i].elf))ordinary=true;
+  for(size_t i=0;i<policyCount_;++i)if(policies_[i].sourceDriver>=0&&!strcmp(name,policies_[i].elf))ordinary=false;
+  // A conflicting driver route always wins, even when it is also an app path.
+  for(size_t i=0;i<driverCount_;++i)if(!strcmp(name,drivers_[i].elf))ordinary=false;
+  return ordinary;
 }
 int Runtime::readInternalImage(void* raw,const char* name,::elf_file* file) {
   if(!raw || !file){errno=EINVAL;return -1;}
   auto& runtime=*static_cast<Runtime*>(raw);RuntimeFileImage image;
   RiscPerf::emit(40);
-  if(!runtime.readRuntimeImage(name,image)){RiscPerf::emit(44,uint32_t(-1));errno=image.error;return -1;}
+  const bool ordinary=runtime.ordinaryImageEnvelopeAllowed(name);
+  if(!runtime.readRuntimeImage(name,image,0,false,ordinary)){RiscPerf::emit(44,uint32_t(-1));errno=image.error;return -1;}
   RiscPerf::emit(41,uint32_t(image.size));RiscPerf::emit(45);
   const bool valid=esp_elf_validate_file(image.bytes,image.size);
   if(valid)RiscPerf::emit(46);
-  if(!valid ||
-     !esp_elf_admit_managed_app(name,image.bytes,image.size) || !runtime.providerStorageSafe()) {
+  const bool admitted=valid&&esp_elf_admit_managed_app(name,image.bytes,image.size);
+  if(!runtime.port_.owner()||!runtime.providerStorageSafe()){
+    runtime.retainedNativeProviderRead_=UINT32_MAX;runtime.retainedNativeProviderBytes_=image.bytes;
+    runtime.metadataCloseRetained_=true;errno=EIO;return -1;
+  }
+  if(!admitted) {
 #if defined(ESP_PLATFORM) || defined(RISC_REMOVABLE_APP_TEST) || defined(RISC_APP_IMAGE_CACHE_TEST)
     esp_elf_free(image.bytes);
 #else
@@ -1412,6 +1444,7 @@ bool Runtime::installedLaunchPath(const char* relative,char* out,size_t capacity
   return true;
 }
 bool Runtime::launch(const char* relative) {
+  if(serialTransferRequested())return false;
   if(residentEnabled_) {
     char selected[256];
     const bool legacy=invocation_==&mainInvocation_ && !invocation_->role && residentLegacyAllowed(invocation_->current_);
@@ -1434,7 +1467,14 @@ bool Runtime::launch(const char* relative) {
   if(ok)RiscPerf::emit(20);
   return ok;
 }
-bool Runtime::exitRequested()const {return active() && port_.controlExitRequested && port_.controlExitRequested();}
+bool Runtime::serialTransferRequested()const {
+#if RISC_NATIVE_SERIAL_FILES
+  return port_.serialTransferRequested && port_.serialTransferRequested();
+#else
+  return false;
+#endif
+}
+bool Runtime::exitRequested()const {return active() && (serialTransferRequested() || (port_.controlExitRequested && port_.controlExitRequested()));}
 bool Runtime::health(risc_runtime_health_v1* h) { return active() && h && h->struct_size>=sizeof(*h) && port_.health(h); }
 bool Runtime::monotonicMs(uint32_t* out) {
   if(!active() || !out)return false;
@@ -1444,6 +1484,7 @@ bool Runtime::monotonicMs(uint32_t* out) {
   *out=h.uptime_ms;return true;
 }
 bool Runtime::launchDefault() {
+  if(serialTransferRequested())return false;
   if(residentEnabled_ && invocation_->role!=RISC_RESIDENT_ROLE_FOREGROUND &&
      !(invocation_==&mainInvocation_ && !invocation_->role && residentLegacyAllowed(invocation_->current_)))return false;
   if(promotionRunning_ || graph_.lifecycleBusy() || !active() || !invocation_->entryRunning_ ||
@@ -1572,13 +1613,14 @@ void Runtime::serviceNativeSettings(bool discoveryOnly) {
   if((discoveryOnly?bool(port_.nativeDiscoveryCheckpoint):bool(port_.nativeOwnerCheckpoint)) && currentRuntime==this && port_.owner() &&
      !retained_ && !promotionRunning_ && !invocation_->streams_.busy() &&
      !graph_.lifecycleBusy() && appDataExitSafe()) {
-    bool admitNew=true;
+    bool admitNew=!serialTransferRequested();
 #if RISC_RUNTIME_ATOMIC_KEY_VALUE
     const auto draft=[](const Invocation&i){for(const auto&g:i.appGrants_)if(g.live&&g.atomicEndpoint)return true;return false;};
-    admitNew=!draft(mainInvocation_)&&(!foreground_||!draft(*foreground_));
+    admitNew=admitNew&&!draft(mainInvocation_)&&(!foreground_||!draft(*foreground_));
 #endif
     nativeCheckpointRunning_=true;
-    const bool safe=discoveryOnly?port_.nativeDiscoveryCheckpoint():port_.nativeOwnerCheckpoint(admitNew);
+    const bool safe=discoveryOnly&&!serialTransferRequested()?port_.nativeDiscoveryCheckpoint():
+      (!port_.nativeOwnerCheckpoint || port_.nativeOwnerCheckpoint(admitNew));
     nativeCheckpointRunning_=false;
     if(!safe){retained_=true;fail("native settings custody retained; restart required");(void)appExitBarrier();return;}
   }
@@ -1592,6 +1634,7 @@ void Runtime::serviceProviders() {
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
   serviceNativeSettings();
 #endif
+  if(serialTransferRequested())return; // checked cleanup keeps direct releases and accepted native work
   if(port_.providerServicesReady && !port_.providerServicesReady())return;
   if(currentRuntime!=this || !port_.owner() || retained_ || promotionRunning_ ||
      invocation_->streams_.busy() || graph_.lifecycleBusy() || !appDataExitSafe() ||
@@ -1749,6 +1792,7 @@ bool Runtime::nativeFilesCheckpoint() {
   // Busy native work may defer I/O while control replies remain available. In
   // particular, a healthy serial handle must not be tested with exitSafe().
   const bool ready=(!port_.serialFilesReady || port_.serialFilesReady()) && providerStorageSafe();
+  if(ready && port_.serialTransferEnter)port_.serialTransferEnter();
   const auto checkpoint=ready?port_.serialFilesCheckpoint:port_.serialFilesControlCheckpoint;
   if(checkpoint) {
     nativeCheckpointRunning_=true;const bool safe=checkpoint();nativeCheckpointRunning_=false;
@@ -1783,6 +1827,7 @@ int32_t Runtime::serviceCheckpoint() {
      invocation_->queued_[0] || graph_.lifecycleBusy() || invocation_->streams_.busy() ||
      mainInvocation_.streams_.busy() || (foreground_ && foreground_->streams_.busy()))
     return RISC_RUNTIME_CHECKPOINT_BUSY;
+  if(port_.serialFilesPoll)port_.serialFilesPoll();
   const auto deferSerial=[this]()->int32_t {
     if(port_.serialFilesControlCheckpoint) {
       nativeCheckpointRunning_=true;
@@ -1825,6 +1870,7 @@ int32_t Runtime::serviceCheckpoint() {
   return RISC_RUNTIME_CHECKPOINT_OK;
 }
 void Runtime::yield(uint32_t ms) {
+  if(observationCall())return;
 #if RISC_NATIVE_SETTINGS_LIFECYCLE || RISC_NATIVE_SERIAL_FILES
   // No app/provider polling while a native checkpoint owns its resources.
   if(nativeCheckpointRunning_){if(port_.owner()&&port_.retainedDelay)port_.retainedDelay(ms<1?1:ms>50?50:ms);return;}
@@ -1839,7 +1885,7 @@ void Runtime::yield(uint32_t ms) {
     if(retained_){if(port_.retainedDelay)port_.retainedDelay(ms<1?1:ms>50?50:ms);return;}
 #endif
     // Poll work is bounded separately; each admitted yield cooperates once.
-    if(appDataExitSafe())graph_.poll([](){uint32_t now=0;return currentRuntime->monotonicMs(&now)?now:0;},nullptr);
+    if(!serialTransferRequested() && appDataExitSafe())graph_.poll([](){uint32_t now=0;return currentRuntime->monotonicMs(&now)?now:0;},nullptr);
     // Yield is a display/input polling path. Synchronous provider services may
     // touch storage for up to a second, so run them only at explicit lifecycle
     // boundaries, never between a panel refresh command and its BUSY sample.
@@ -1914,6 +1960,7 @@ bool Runtime::appExitBarrier(bool exiting) {
     context.appPolicy_=nullptr;context.fileOpen_={};
     for(auto& grant:context.appGrants_)grant.live=false;
   };
+  if(invocation_->active_)RISC_STAGE_LOG("app retention file=%s reason=%s",invocation_->current_,reason);
   fence(mainInvocation_);if(foreground_)fence(*foreground_);
   residentContinuation_[0]=0;residentTransferFileOpen_={};
   retained_=true;
@@ -2043,12 +2090,42 @@ bool Runtime::runOne(const char* name) {
     failureBreadcrumb(RISC_FAILURE_PHASE_MAIN,name);
     initialDefaultInvocation_=invocation_==&mainInvocation_ && invocation_->defaultRunning_ && !firstDefaultStarted_;
     if(initialDefaultInvocation_)firstDefaultStarted_=true;
+#if RISC_NATIVE_SETTINGS_LIFECYCLE
+    // A resident host can keep its first data grant until shutdown. Give an
+    // accepted discovery a grant-free checkpoint before that host acquires
+    // data. Collect one initial maintenance sweep too, so the first export
+    // does not compete with the host's own SD-backed provider acquisition.
+    // A deadline never grants authority or clears pending custody.
+    if(initialDefaultInvocation_ && port_.nativeEntryPending && port_.nativeDiscoveryCheckpoint &&
+       port_.monotonicMs && port_.delay) {
+      uint32_t started=0,now=0;
+      if(port_.monotonicMs(&started)) {
+        constexpr uint32_t budgetMs=7500,stepMs=2;
+        bool sweep=false;
+        for(unsigned step=0;step<budgetMs/stepMs+1;++step) {
+          if(!step)serviceNativeSettings(true);
+          else yield(stepMs);
+          if(retained_)return false;
+          if(!port_.monotonicMs(&now) || now-started>=budgetMs)break;
+          if(!port_.nativeEntryPending() && !sweep){
+            sweep=true;
+            serviceNativeSettings();
+            if(retained_)return false;
+          }
+          if(!port_.nativeEntryPending())break;
+        }
+        RISC_STAGE_LOG("settings entry window elapsed_ms=%u pending=%u",
+                       unsigned(now-started),unsigned(port_.nativeEntryPending()));
+      }
+    }
+#endif
     entry();
     if(sleepToken_) {
       retained_=true;fail("native sleep transaction abandoned; restart required");
       (void)appExitBarrier(false);return false;
     }
 #if RISC_NATIVE_SERIAL_FILES
+    if(port_.serialFilesPoll)port_.serialFilesPoll();
     // End the native serial session before any application or provider image
     // can be revoked. Failed close pins all custody through real restart.
     if(!retained_ && port_.serialFilesShutdown) {
@@ -2093,7 +2170,7 @@ bool Runtime::runOne(const char* name) {
   RISC_STAGE_LOG("app unload end file=%s result=ok elapsed_us=%llu",name,
                  (unsigned long long)(RiscDiagnostics::monotonicUs()-unloadUs));
   invocation_->module=nullptr;
-  if(invocation_==&mainInvocation_){shellCallbacks_={};shellToken_=0;}
+  if(invocation_==&mainInvocation_){shellCallbacks_={};attentionCallbacks_={};shellToken_=0;}
   invocation_->streams_.endInvocation();
   failureBreadcrumb(RISC_FAILURE_PHASE_HANDOFF,name);
   const bool nativeExit=port_.controlEnd?control.finish():
@@ -2135,6 +2212,7 @@ bool Runtime::takeLaunchFailure(risc_runtime_launch_failure_v1* out) {
      !graph_.activationSafe() || !launchFailure_.struct_size)return false;
   *out=launchFailure_;launchFailure_={};return true;
 }
+#include "RuntimeNativeOwnerV5.inc"
 bool Runtime::run() {
   if(!prepared_ || currentRuntime || !port_.owner() || retained_ || metadataCloseRetained()) return fail("runtime not launchable");
 #if RISC_NATIVE_SERIAL_FILES
@@ -2166,6 +2244,14 @@ bool Runtime::run() {
   if(esp_elf_register_symbol(symbols)) { revokeProviders(); currentRuntime=nullptr; return fail("runtime API registration failed"); }
 #endif
   bool ok=true;
+#if RISC_NATIVE_SERIAL_FILES
+  const auto transferCheckpoint=[this](){
+    if(!port_.serialTransferRequested)return true;
+    if(port_.serialFilesPoll)port_.serialFilesPoll();
+    return !port_.serialFilesControlCheckpoint || port_.serialFilesControlCheckpoint();
+  };
+  if(!transferCheckpoint()){retained_=true;ok=fail("serial transfer admission retained; restart required");}
+#endif
   RISC_STAGE_LOG("providers activation mode=%s selected=%u",demandRetention_?"demand-retained":demandActivation_?"demand":"eager",unsigned(driverCount_));
 #if RISC_STAGE_LOGS
   if(demandActivation_)for(size_t i=0;i<driverCount_;++i){
@@ -2174,14 +2260,18 @@ bool Runtime::run() {
                    drivers_[i].coldBootStart?"non-cold-boot":"demand-until-acquired");
   }
 #endif
-  for(size_t i=0;i<driverCount_;++i) {
+  for(size_t i=0;ok && i<driverCount_;++i) {
+#if RISC_NATIVE_SERIAL_FILES
+    if(!transferCheckpoint()){retained_=true;ok=fail("serial transfer admission retained; restart required");break;}
+    if(serialTransferRequested())break;
+#endif
     const bool coldStart=demandActivation_ && coldBoot && drivers_[i].coldBootStart;
     if(demandActivation_ && !coldStart)continue;
     char stage[144];std::snprintf(stage,sizeof(stage),"RTE_PROVIDER id=%s phase=start",drivers_[i].id);port_.log(stage);
     serviceProviders();
-    grants_[i]=graph_.acquireFrom(drivers_[i].id,drivers_[i].provides,drivers_[i].api,drivers_[i].instance);
+    const bool started=startBootProvider(i);
     const bool coldSafe=!coldStart || promotionSafe();
-    if(!grants_[i].slot || !coldSafe) {
+    if(!started || !grants_[i].slot || !coldSafe) {
       ok=fail(coldSafe?graph_.lastError():"cold provider activation retained; restart required");port_.log(error_);
       // A grantless failed start can retain code and dependency custody too.
       // Do not run the final boot cleanup/retry path after that barrier.
@@ -2212,10 +2302,15 @@ bool Runtime::run() {
 #endif
   // One app at a time; no recursive ELF launch or implicit image discovery.
   while(ok) {
+#if RISC_NATIVE_SERIAL_FILES
+    if(!transferCheckpoint()){retained_=true;ok=fail("serial transfer admission retained; restart required");break;}
+    if(serialTransferRequested())break;
+#endif
     invocation_->queued_[0]=0;
     const bool isDefault=!strcmp(invocation_->current_,default_);
     const bool completed=runOne(invocation_->current_);
     if(retained_) { ok=false; break; }
+    if(serialTransferRequested())break;
     if(residentEnabled_ && !completed && !isDefault)
       recordResidentFailure(invocation_->failureKind?invocation_->failureKind:uint32_t(RISC_RESIDENT_FAILURE_LOAD),
                             invocation_->status==RISC_RESIDENT_INCOMPATIBLE?RISC_RESIDENT_INCOMPATIBLE:RISC_RESIDENT_FAILED,
@@ -2281,7 +2376,7 @@ bool Runtime::run() {
 #endif
   if(!retained_) {
     for(size_t i=driverCount_;i--;) if(grants_[i].slot) {
-      if(!graph_.release(grants_[i])) {
+      if(!closeBootProvider(i)) {
         retained_=true;
         char detail[256];std::snprintf(detail,sizeof(detail),"RTE_CLEANUP id=%.95s driver-quiescence=retained detail=%.108s",drivers_[i].id,graph_.lastError());port_.log(detail);
         if(ok)ok=fail("driver quiescence failed; restart required");

@@ -24,6 +24,7 @@ struct StorageWorkBackend {
  bool (*prepare)();bool (*isWorker)();void (*delayMs)(uint32_t);
  int32_t (*admitApplication)(const risc_storage_volume_api_v1*,const char*,uint32_t,const uint8_t*,uint32_t*)=nullptr;
  int32_t (*admitDriver)(const risc_storage_volume_api_v1*,const char*,uint32_t,const uint8_t*,uint32_t*)=nullptr;
+ int32_t (*validateData)(const risc_storage_volume_api_v1*,const char*,uint32_t,const uint8_t*,uint32_t*)=nullptr;
 };
 // Lowest hardware boundary. Production uses ESP-IDF; host models emulate only
 // pins, controllers and register/byte transfers, not driver/capability behavior.
@@ -146,6 +147,13 @@ struct NativeStorageCustody {
 };
 class Port final {
  public:
+  // A device sync table consumes a distinct Runtime platform registration.
+  // Explicit provider counts above the old ceiling must not reserve impossible
+  // physical tables merely because software-only provider rows were added.
+  // Preserve every existing <=40 layout.
+  static constexpr size_t SyncCapacity = RuntimeProviders::GraphV2::kMaxModules>40 &&
+      RISC_PLATFORM_CAPACITY<RuntimeProviders::GraphV2::kMaxModules ?
+      RISC_PLATFORM_CAPACITY : RuntimeProviders::GraphV2::kMaxModules;
   explicit Port(Hardware hardware):hw_(hardware){}
   Port(const Port&)=delete; Port& operator=(const Port&)=delete;
   bool bind(RiscBoot::Runtime&);
@@ -190,13 +198,13 @@ class Port final {
  #endif
     struct Lock { uint64_t token=0; bool held=false; } locks[RISC_PROVIDER_SYNC_MAX_LOCKS]{};
     risc_provider_sync_api_v1 api{};
-  } syncs_[RuntimeProviders::GraphV2::kMaxModules];
+  } syncs_[SyncCapacity];
   struct Gpio { Port* port=nullptr; uint64_t instance=0,input=0,output=0,pullup=0; risc_gpio_sdmmc_api_v1 api{}; } gpios_[16];
   struct StorageWork {Gpio*gpio=nullptr;risc_storage_work_scope_v1 scope{};
  #if RISC_NATIVE_STORAGE_CUSTODY
     uint64_t serial=0,bindOwnerCalls=0;uint32_t bindings=0;bool submitted=false,touched=false;
  #endif
-    risc_storage_work_io_v1 io{};risc_storage_worker_admission_v2 api{};uint64_t sectors=0;bool opened=false,fault=false,powerClaimed=false;} storageWork_;
+    risc_storage_work_io_v1 io{};risc_storage_worker_admission_v3 api{};uint64_t sectors=0;bool opened=false,fault=false,powerClaimed=false;} storageWork_;
   bool storageWorkBusy()const {return hw_.storageWork&&hw_.storageWork->mailbox&&!hw_.storageWork->mailbox->idle();}
  #if RISC_NATIVE_STORAGE_CUSTODY
   NativeStorageCustody nativeStorageCustody_{};

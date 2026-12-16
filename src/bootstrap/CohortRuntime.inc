@@ -312,12 +312,83 @@ bool Runtime::validateCohortImpl(Runtime& candidate,const char* root,
       }
     if(!found)return false;
   }
+#ifdef RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+  // A persistent application grant and a bound provider key are different
+  // principals. Ordinary cohort admission cannot create the second one.
+  constexpr auto selectedKey=RiscUpdate::selectedNativeProviderKeyPolicyV1();
+  bool keyConsumed=false;
+  auto admitNewKey=[&](size_t index,const ProviderKey& key){
+    const auto& rule=selectedKey;
+    const auto& driver=candidate.drivers_[index];
+    auto exact=[](const char* value,const char* actual,size_t bound){
+      return value && *value && strnlen(value,bound)<bound && !strcmp(value,actual);
+    };
+    if((!nativePolicy && !nativeV2) || keyConsumed || rule.schemaVersion!=1 ||
+       candidate.providerStorage_[index].count!=1 || driver.instance ||
+       driver.sourceDriver>=0 || driver.sourceFiles || driver.internalFallback ||
+       !exact(rule.provider,driver.id,sizeof(driver.id)) ||
+       !exact(rule.version,driver.version,sizeof(driver.version)) ||
+       !exact(rule.capability,driver.provides,sizeof(driver.provides)) || rule.api!=driver.api ||
+       !exact(rule.key,key.key,sizeof(key.key)) || key.nameSpace!=rule.nameSpace ||
+       key.writable!=rule.writable || !rule.manifest || !rule.image ||
+       !eq(newBoot["drivers"][index]["manifest"],rule.manifest) ||
+       !path(root,rule.image,filename,sizeof(filename)) || strcmp(filename,driver.elf) ||
+       candidate.providerStorage_[index].table.api_version!=RISC_BOUND_KEY_VALUE_API_V1)return false;
+    for(size_t i=0;i<driverCount_;++i)if(!strcmp(drivers_[i].id,driver.id))return false;
+    // Never create a second bound writer, including via a simultaneous change.
+    for(size_t i=0;i<candidate.driverCount_;++i)if(i!=index)
+      for(size_t j=0;j<candidate.providerStorage_[i].count;++j){
+        const auto& other=candidate.providerStorage_[i].keys[j];
+        if(key.writable && other.writable && other.nameSpace==key.nameSpace &&
+           !strcmp(key.key,other.key))return false;
+      }
+    // The old owner must keep its original KV1 namespace and be an actual
+    // consumer of the new service. No other application's grant substitutes.
+    auto ownerHas=[&](const Runtime& runtime,const char* capability,uint32_t api,uint64_t instance){
+      for(size_t i=0;i<runtime.bootPolicyCount_;++i){
+        const auto& app=runtime.policies_[i];
+        if(!exact(rule.owner,app.id,sizeof(app.id)))continue;
+        for(size_t j=0;j<app.count;++j){
+          const auto& grant=app.grants[j];
+          if(grant.api==api && grant.instance==instance && !strcmp(grant.capability,capability))return true;
+        }
+      }
+      return false;
+    };
+    if(!ownerHas(*this,"storage.key-value",1,key.nameSpace) ||
+       !ownerHas(candidate,"storage.key-value",1,key.nameSpace) ||
+       !ownerHas(candidate,rule.capability,rule.api,0))return false;
+    auto matches=[&](const RiscUpdate::NativeAppDataExportCohortV1& pin,
+                     const RiscUpdate::CohortIdentity& id){
+      return exact(pin.product,id.product.product,sizeof(id.product.product)) &&
+        exact(pin.version,id.product.version,sizeof(id.product.version)) &&
+        exact(pin.sourceRepo,id.product.source_repo,sizeof(id.product.source_repo)) &&
+        exact(pin.sourceRevision,id.product.source_revision,sizeof(id.product.source_revision)) &&
+        exact(pin.runtimeVersion,id.runtimeVersion,sizeof(id.runtimeVersion));
+    };
+    RiscUpdate::CohortIdentity from{},to{};
+    if(!RiscUpdate::readCohort(metadataSource(),root_,from,&candidate.metadataCloseRetained_) ||
+       !RiscUpdate::readCohort(metadataSource(root),root,to,&candidate.metadataCloseRetained_) ||
+       !matches(rule.from,from) || !matches(rule.to,to) ||
+       strcmp(from.product.product,to.product.product) ||
+       strcmp(from.product.source_repo,to.product.source_repo) ||
+       !strcmp(from.product.version,to.product.version))return false;
+    keyConsumed=true;
+    return true;
+  };
+#endif
   for(size_t p=0;p<candidate.driverCount_;++p)for(size_t k=0;k<candidate.providerStorage_[p].count;++k){
     const auto& key=candidate.providerStorage_[p].keys[k];if(!oldKvUsed(key.nameSpace))continue;
     bool owned=false;
     for(size_t q=0;q<driverCount_;++q)if(!strcmp(candidate.drivers_[p].id,drivers_[q].id) && candidate.drivers_[p].instance==drivers_[q].instance)
       for(size_t h=0;h<providerStorage_[q].count;++h)if(providerStorage_[q].keys[h].nameSpace==key.nameSpace)owned=true;
-    if(!owned)return false;
+    if(!owned){
+#ifdef RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+      if(!admitNewKey(p,key))return false;
+#else
+      return false;
+#endif
+    }
   }
   // Exact file grants carry persistent identity just like app namespaces and
   // provider keys. Fresh deployments may explicitly share app/provider access;

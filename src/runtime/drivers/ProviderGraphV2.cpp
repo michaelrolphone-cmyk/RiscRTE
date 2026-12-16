@@ -45,7 +45,7 @@ int GraphV2::find(const char* capability, uint32_t api) const {
   if (!validName(capability) || !api) return -1;
   int match = -1;
   for (size_t i = 0; i < count_; ++i) {
-    if (nodes_[i].spec.api != api ||
+    if (nodes_[i].retired || nodes_[i].spec.api != api ||
         std::strcmp(nodes_[i].spec.provides, capability) != 0) continue;
     if (match >= 0) return -2;
     match = static_cast<int>(i);
@@ -58,7 +58,7 @@ int GraphV2::findProvider(const char* id, const char* capability, uint32_t api, 
   int result=-1;
   for (size_t i=0;i<count_;++i) {
     const auto& s=nodes_[i].spec;
-    if (s.api==api && !std::strcmp(s.id,id) && !std::strcmp(s.provides,capability) &&
+    if (!nodes_[i].retired && s.api==api && !std::strcmp(s.id,id) && !std::strcmp(s.provides,capability) &&
         (!instance || (s.hardware && s.hardware->instance_id==instance))) {
       if (result>=0) return -2;
       result=static_cast<int>(i);
@@ -75,7 +75,7 @@ bool GraphV2::hasProvider(const char* providerId, const char* capability,
 bool GraphV2::hasProviderId(const char* providerId) const {
   if (!validName(providerId)) return false;
   for (size_t i = 0; i < count_; ++i)
-    if (std::strcmp(nodes_[i].spec.id, providerId) == 0) return true;
+    if (!nodes_[i].retired && std::strcmp(nodes_[i].spec.id, providerId) == 0) return true;
   return false;
 }
 
@@ -194,7 +194,7 @@ bool GraphV2::publishOrdinaryBatch(const SpecV2* specs,const size_t* slots,size_
     else if(slot!=next++ || slot>=kMaxModules)return false;
     for(size_t j=0;j<count_;++j){
       bool replaced=false;for(size_t k=0;k<size;++k)replaced|=slots[k]==j;
-      if(replaced)continue;
+      if(replaced||nodes_[j].retired)continue;
       const auto& old=nodes_[j].spec;
       if(!specs[i].id || (!std::strcmp(old.id,specs[i].id) &&
          (!old.hardware || !specs[i].hardware || old.hardware->instance_id==specs[i].hardware->instance_id)))return false;
@@ -209,7 +209,7 @@ bool GraphV2::publishOrdinaryBatch(const SpecV2* specs,const size_t* slots,size_
   // modules retain their exact fixed node, dependency table and grant slots.
   for(size_t i=0;i<size;++i){
     auto& node=nodes_[slots[i]];delete node.owned;
-    node.owned=staged->nodes_[i].owned;node.spec=node.owned->spec;
+    node.owned=staged->nodes_[i].owned;node.spec=node.owned->spec;node.retired=false;
     staged->nodes_[i].owned=nullptr;
     node.module.bindGraphOwnedImage(nullptr,0,nullptr);
   }
@@ -260,8 +260,14 @@ bool GraphV2::fail(const char* stage, const char* identity) {
   return false;
 }
 
-bool GraphV2::activate(size_t index) {
+bool GraphV2::activate(size_t index,bool stageNative) {
   Node& node = nodes_[index];
+  if(node.retired)return fail("Provider withdrawn",node.spec.id);
+  if(packageMutationId_[0]&&!std::strcmp(packageMutationId_,node.spec.id))return fail("Package mutation in progress",node.spec.id);
+  // Recursive dependencies always use false, even within private staging.
+  if(node.spec.requiredOsCpuAbi==5 && !stageNative)return fail("Native task requires private staging",node.spec.id);
+  if(stageNative && (node.spec.requiredOsCpuAbi!=5 || node.visit!=Visit::Idle ||
+      node.module.state()!=ModuleV2::State::Absent))return false;
   if (node.visit == Visit::Visiting) return fail("Dependency cycle", node.spec.id);
   if (node.visit == Visit::Releasing) return fail("Provider dependency cleanup pending", node.spec.id);
   if (node.module.state() == ModuleV2::State::Failed) {
@@ -327,6 +333,7 @@ bool GraphV2::activate(size_t index) {
   const auto loadUs=RiscDiagnostics::monotonicUs();
 #endif
   RISC_STAGE_LOG("provider load begin id=%s",node.spec.id);
+  node.module.nativeTaskStaging_=stageNative;
   const bool loaded = node.spec.requiredOsCpuAbi
       ? node.module.loadVerifiedBytes(node.spec.verifiedElfBytes,
                                       node.spec.verifiedElfLength,
@@ -341,6 +348,7 @@ bool GraphV2::activate(size_t index) {
                          node.spec.provides, node.spec.api,
                          node.spec.requirementCount ? node.boundDependencies : nullptr,
                          node.spec.requirementCount, true, node.spec.openImage, node.spec.imageContext, imageSource);
+  node.module.nativeTaskStaging_=false;
   RISC_STAGE_LOG("provider load end id=%s result=%s elapsed_us=%llu",node.spec.id,loaded?"ok":"failed",
                  (unsigned long long)(RiscDiagnostics::monotonicUs()-loadUs));
   if (!loaded) {
@@ -362,13 +370,13 @@ bool GraphV2::activate(size_t index) {
   return true;
 }
 
-GrantV2 GraphV2::acquireIndex(size_t index) {
+GrantV2 GraphV2::acquireIndex(size_t index,bool stageNative) {
   if (streamCallback_ || polling_ || nextGeneration_ == UINT32_MAX) return {};
   size_t slot = kMaxGrants;
   for (size_t i = 0; i < kMaxGrants; ++i)
     if (!grants_[i].occupied) { slot = i; break; }
   if (slot == kMaxGrants) { fail("Grant table full", nodes_[index].spec.id); return {}; }
-  if (!activate(index)) return {};
+  if (!activate(index,stageNative)) return {};
   if (!nodes_[index].module.pinConsumer()) {
     fail("Provider pin failed", nodes_[index].spec.id);
     (void)deactivateIfUnused(index);
@@ -409,6 +417,122 @@ void GraphV2::service(uint32_t budgetMs) {
     if(nodes_[index].module.service(budgetMs) || !dependencyReadSafe())break;
   }
   polling_=false;
+}
+
+
+GrantV2 GraphV2::stageNativeTaskOwner(const NativeProviderPolicyV1* policy) {
+#if defined(RISC_NATIVE_ESP_IDF) && RISC_NATIVE_ESP_IDF && defined(RISC_CPU_SCOPE_V5_CANDIDATE) && RISC_CPU_SCOPE_V5_CANDIDATE == 1
+  if(!policy || lifecycleBusy() || !dependencyReadSafe())return {};
+  LifecycleScope scope(lifecycle_);
+  for(size_t i=0;i<count_;++i) {
+    const auto& node=nodes_[i];
+    if(node.owned && node.owned->nativePolicy && &node.owned->nativePolicy->policy==policy &&
+       policy->osCpuAbi==5 && node.spec.requiredOsCpuAbi==5)return acquireIndex(i,true);
+  }
+#else
+  (void)policy;
+#endif
+  return {};
+}
+bool GraphV2::nativeTaskIdentity(GrantV2 grant,const NativeProviderPolicyV1* policy,size_t& index) const {
+  if(!policy || policy->osCpuAbi!=5 || !grant.slot || grant.slot>kMaxGrants || !grant.generation)return false;
+  const auto& slot=grants_[grant.slot-1];
+  if(!slot.occupied || slot.pendingRelease || slot.generation!=grant.generation || slot.node>=count_)return false;
+  const auto& node=nodes_[slot.node];
+  if(!node.owned || !node.owned->nativePolicy || &node.owned->nativePolicy->policy!=policy ||
+     node.spec.requiredOsCpuAbi!=5 || node.visit!=Visit::Active ||
+     node.module.state()!=ModuleV2::State::Active || node.dependencyReleasePending)return false;
+  index=slot.node;return true;
+}
+bool GraphV2::nativeTaskMapping(GrantV2 grant,const NativeProviderPolicyV1* policy,uint64_t* mapping) {
+  if(!mapping || lifecycleBusy())return false;
+  LifecycleScope scope(lifecycle_);size_t index=0;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe())return false;
+  const auto& module=nodes_[index].module;
+  const uint64_t value=module.streamContext();
+  if(!module.nativeRootReady(policy,value))return false;
+  *mapping=value;return true;
+}
+bool GraphV2::commitNativeTaskOwner(GrantV2 grant,const NativeProviderPolicyV1* policy,uint64_t mapping) {
+  if(lifecycleBusy())return false;
+  LifecycleScope scope(lifecycle_);size_t index=0;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe())return false;
+  auto& module=nodes_[index].module;
+  // Invalid input before resident commit is a clean refusal, not lost custody.
+  if(module.nativeTaskCommitted_ || !module.nativeRootReady(policy,mapping))return false;
+  if(!module.commitNativeTaskOwner(policy,mapping) ||
+     !nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe()) {
+    module.retainNativeRoot();return false;
+  }
+  return true;
+}
+
+GraphV2::NativeClosePreparation GraphV2::prepareNativeTaskClose(GrantV2 grant,const NativeProviderPolicyV1* policy,
+                                    uint64_t mapping,uint32_t budgetMs) {
+  if(lifecycleBusy())return NativeClosePreparation::Refused;
+  LifecycleScope scope(lifecycle_);size_t index=0;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe())return NativeClosePreparation::Refused;
+  auto& module=nodes_[index].module;
+  const auto result=module.prepareNativeTaskClose(policy,mapping,budgetMs);
+  if(result==ModuleV2::NativeClose::Refused)return NativeClosePreparation::Refused;
+  if(result==ModuleV2::NativeClose::Retained)return NativeClosePreparation::Retained;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe() ||
+     !module.nativeRootReady(policy,mapping)) {
+    module.retainNativeRoot();return NativeClosePreparation::Retained;
+  }
+  // Includes the absent legacy suffix: acceptance permits only a separate
+  // readiness observation. It never certifies retirement or authorizes unmap.
+  return NativeClosePreparation::Accepted;
+}
+GraphV2::NativeCloseReadiness GraphV2::nativeTaskCloseReady(GrantV2 grant,const NativeProviderPolicyV1* policy,uint64_t mapping) {
+#if defined(RISC_NATIVE_ESP_IDF) && RISC_NATIVE_ESP_IDF && defined(RISC_CPU_SCOPE_V5_CANDIDATE) && RISC_CPU_SCOPE_V5_CANDIDATE == 1
+  if(lifecycleBusy())return NativeCloseReadiness::Retained;
+  LifecycleScope scope(lifecycle_);size_t index=0;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe())return NativeCloseReadiness::Retained;
+  const auto& module=nodes_[index].module;
+  if(!module.nativeTaskCommitted_ || !module.nativeTerminalAttempted_ ||
+     !module.nativeRootReady(policy,mapping) || !module.leaseSafe() || !module.streamSafe())
+    return NativeCloseReadiness::Retained;
+  return module.nativeTaskSafe()?NativeCloseReadiness::Ready:NativeCloseReadiness::Pending;
+#else
+  (void)grant;(void)policy;(void)mapping;return NativeCloseReadiness::Retained;
+#endif
+}
+
+
+GraphV2::NativeClosePreparation GraphV2::prepareNativeStagedClose(GrantV2 grant,const NativeProviderPolicyV1* policy) {
+  if(lifecycleBusy())return NativeClosePreparation::Retained;
+  LifecycleScope scope(lifecycle_);size_t index=0;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe())return NativeClosePreparation::Retained;
+  auto& module=nodes_[index].module;
+  const uint64_t mapping=module.streamContext();
+  if(module.nativeTaskCommitted_ || !module.nativeRootReady(policy,mapping))return NativeClosePreparation::Retained;
+  const auto result=module.prepareNativeStagedClose();
+  if(result==ModuleV2::NativeClose::Retained)return NativeClosePreparation::Retained;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe() ||
+     !module.nativeRootReady(policy,mapping)) {
+    module.retainNativeRoot();return NativeClosePreparation::Retained;
+  }
+  return result==ModuleV2::NativeClose::Pending || result==ModuleV2::NativeClose::Acknowledged
+    ? NativeClosePreparation::Accepted : NativeClosePreparation::Retained;
+}
+
+GraphV2::NativeCloseReadiness GraphV2::nativeStagedCloseReady(GrantV2 grant,const NativeProviderPolicyV1* policy) {
+  if(lifecycleBusy())return NativeCloseReadiness::Retained;
+  LifecycleScope scope(lifecycle_);size_t index=0;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe())return NativeCloseReadiness::Retained;
+  auto& module=nodes_[index].module;
+  const uint64_t mapping=module.streamContext();
+  if(module.nativeTaskCommitted_ || !module.nativeRootReady(policy,mapping))return NativeCloseReadiness::Retained;
+  const auto result=module.nativeStagedCloseReady();
+  if(result==ModuleV2::NativeClose::Retained)return NativeCloseReadiness::Retained;
+  if(!nativeTaskIdentity(grant,policy,index) || !dependencyReadSafe() ||
+     !module.nativeRootReady(policy,mapping)) {
+    module.retainNativeRoot();return NativeCloseReadiness::Retained;
+  }
+  if(result==ModuleV2::NativeClose::Pending)return NativeCloseReadiness::Pending;
+  return result==ModuleV2::NativeClose::Acknowledged && module.nativeTaskSafe()
+    ? NativeCloseReadiness::Ready : NativeCloseReadiness::Retained;
 }
 
 GrantV2 GraphV2::acquire(const char* capability, uint32_t api) {
@@ -604,4 +728,21 @@ bool RuntimeProviders::GraphV2::dependencyReadSafe() const {
        (nodes_[i].module.state()==ModuleV2::State::Failed || !nodes_[i].module.leaseSafe() || !nodes_[i].module.streamSafe()))return false;
   for(const auto& grant:grants_)if(grant.occupied && grant.pendingRelease)return false;
   return true;
+}
+
+namespace RuntimeProviders {
+bool GraphV2::reservePackageMutation(const char*id){
+ if(!id||!id[0]||std::strlen(id)>=sizeof(packageMutationId_)||packageMutationId_[0]||lifecycleBusy()||!activationSafe())return false;
+ for(size_t i=0;i<count_;++i)if(!std::strcmp(id,nodes_[i].spec.id)&&!metadataMutable(i))return false;
+ std::strcpy(packageMutationId_,id);return true;
+}
+}
+
+namespace RuntimeProviders {
+bool GraphV2::retirePackageMutation(){
+ if(!packageMutationId_[0]||lifecycleBusy()||!activationSafe())return false;
+ for(size_t i=0;i<count_;++i)if(!std::strcmp(packageMutationId_,nodes_[i].spec.id)&&!metadataMutable(i))return false;
+ for(size_t i=0;i<count_;++i)if(!std::strcmp(packageMutationId_,nodes_[i].spec.id))nodes_[i].retired=true;
+ return true;
+}
 }

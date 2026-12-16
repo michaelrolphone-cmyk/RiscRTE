@@ -14,3 +14,5 @@ c++ -std=c++17 "${flags[@]}" "${incs[@]}" -DRISC_NATIVE_SETTINGS_LIFECYCLE=1 -DR
  "$repo/test/native_settings_availability_test.cpp" -ldl -o "$build/test"
 "$build/test" "$build" normal
 "$build/test" "$build" provider
+"$build/test" "$build" entry
+"$build/test" "$build" slow

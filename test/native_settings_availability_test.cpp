@@ -19,7 +19,13 @@ static bool checkpoint(bool){
   if(availability!=next){availability=next;++generation;}}
  return true;
 }
-static bool discovery(){++discoveryPolls;return checkpoint(false);}
+static bool entry=false,slow=false;
+static uint32_t tick=UINT32_MAX-499;
+static bool discovery(){
+ ++discoveryPolls;
+ if(entry&&discoveryPolls==3)discovered=true;
+ return checkpoint(false);
+}
 static bool bind(R&r){
  assert(r.registerAtomicKeyValue("availability-test",6,*endpoint));
  assert(!r.registerKeyValueAvailability(6,{nullptr,snapshot}));
@@ -41,7 +47,19 @@ extern "C" void test_availability_app(){
  assert(!rt->acquire(RISC_KEY_VALUE_AVAILABILITY_CAPABILITY,2,6,&refused));
  auto statusGrant=acquire(rt,RISC_KEY_VALUE_AVAILABILITY_CAPABILITY);
  const auto status=*static_cast<const risc_key_value_availability_v1*>(statusGrant.api);
- risc_key_value_availability_state_v1 state{sizeof(state)};assert(!status.snapshot(status.context,&state)&&state.availability==RISC_KEY_VALUE_UNAVAILABLE);
+ risc_key_value_availability_state_v1 state{sizeof(state)};
+ if(entry){
+  assert(discoveryPolls==3);
+  assert(!status.snapshot(status.context,&state)&&state.availability==RISC_KEY_VALUE_AVAILABLE);
+  auto grant=acquire(rt,RISC_KEY_VALUE_CAPABILITY);
+  const auto data=*static_cast<const risc_key_value_v1*>(grant.api);
+  char value[16]{};uint32_t n=0;
+  assert(!data.get(data.context,"local",value,sizeof(value),&n)&&n==9&&!memcmp(value,"recovered",9));
+  assert(rt->release(&grant)&&rt->release(&statusGrant));return;
+ }
+ if(slow)assert(discoveryPolls==3751);
+ else assert(discoveryPolls==0);
+ assert(!status.snapshot(status.context,&state)&&state.availability==RISC_KEY_VALUE_UNAVAILABLE);
  assert(status.snapshot(status.context,nullptr)==RISC_KEY_VALUE_AVAILABILITY_INVALID);
  auto dataGrant=acquire(rt,RISC_KEY_VALUE_CAPABILITY);const auto data=*static_cast<const risc_key_value_v1*>(dataGrant.api);
  auto atomicGrant=acquire(rt,RISC_KEY_VALUE_ATOMIC_CAPABILITY);const auto atomic=*static_cast<const risc_key_value_atomic_v1*>(atomicGrant.api);
@@ -83,6 +101,12 @@ int main(int argc,char**argv){
  RiscBoot::KeyValueBackend legacy{nullptr,[](void*,uint32_t,const char*,void*,uint32_t,uint32_t*){assert(false);return RISC_KEY_VALUE_IO;},[](void*,uint32_t,const char*,const void*,uint32_t){assert(false);return RISC_KEY_VALUE_IO;}};
  RiscBoot::Port p{owner,[](risc_runtime_health_v1*){return true;},[](uint32_t){},[](const char*){return true;},bind,&legacy};
  p.nativeOwnerCheckpoint=checkpoint;p.nativeDiscoveryCheckpoint=discovery;p.nativeSettingsShutdown=[](){++shutdowns;return true;};
+ entry=!strcmp(argv[2],"entry");slow=!strcmp(argv[2],"slow");
+ if(entry||slow){
+  p.nativeEntryPending=[](){return !discovered;};
+  p.delay=[](uint32_t ms){tick+=ms;};
+  p.monotonicMs=[](uint32_t*out){*out=tick;return true;};
+ }
  RiscTest::FileSources rFiles0({root.c_str()});R r(p);assert(rFiles0.bind(r));runtime=&r;assert(r.prepare(root.c_str()));assert(!r.registerKeyValueAvailability(6,{nullptr,snapshot}));
  assert(r.run()&&!r.retained()&&shutdowns==1&&snapshots&&disk.root==before&&!disk.calls);
  assert(r.keyValueReconciliationSafe(6));

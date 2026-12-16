@@ -251,3 +251,15 @@ int main(int argc,char** argv){
   assert(argc==2);auto fixture=read(argv[1]);copiedAdmission(fixture);retainedStart(fixture);
   std::puts("Selected provider actual graph + ESP Module: trusted registration, owned policy/import/image mutation, mapped dependencies, retained failure and exact retry PASS");
 }
+
+
+// This host fixture covers only the existing legacy and ESP-IDF ABI 2 lanes.
+// Link the newer dispatch entries without simulating any ABI 5 behavior.
+#if defined(RISC_NATIVE_ESP_IDF) && RISC_NATIVE_ESP_IDF
+extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v5(const char*,uint32_t) {
+  std::abort();
+}
+extern "C" int esp_elf_relocate_privileged_selected_diagnostics_v5(esp_elf_t*,const uint8_t*,size_t,const char* const*,size_t,uint32_t) {
+  std::abort();
+}
+#endif
