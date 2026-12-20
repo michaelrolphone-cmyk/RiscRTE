@@ -46,6 +46,37 @@ int main(){
   // Do not call prepareSerial: the core default must work for ordinary builds.
   RiscPlatform::console.begin(115200);assert(capacity==8192);
   RiscDiagnostics::start();host=true;
+#if RISC_STAGE_LOGS
+  // Native stage diagnostics retain whole records and only the owner poll
+  // sends them. The host jig uses the internal 4096-byte queue.
+  for(unsigned n:{127u,128u,129u,200u,255u}){
+    std::string line(n,'a');captured.clear();RiscDiagnostics::line(line.c_str());
+    assert(captured.empty());
+    for(unsigned i=0;i<4;++i) RiscDiagnostics::poll();
+    assert(captured==line+"\n");
+  }
+  // No bytes go straight to the device while the host is disconnected.
+  host=false;captured.clear();
+  unsigned before=writes;
+  for(unsigned i=0;i<16;++i)
+    RiscDiagnostics::line(std::string(254,'b').append(1,char('a'+i)).c_str());
+  RiscDiagnostics::line("overflow marker");
+  RiscDiagnostics::poll();
+  assert(captured.empty() && writes==before);
+  host=true;
+  for(unsigned i=0;i<70;++i) RiscDiagnostics::poll();
+  std::string expected="RTE_LOG lost=1 truncated=0\n";
+  for(unsigned i=0;i<16;++i)expected+=std::string(254,'b')+char('a'+i)+"\n";
+  assert(captured==expected);
+  // A host disconnect after a partial line replays the whole retained line
+  // after a boundary newline rather than silently losing its prefix.
+  captured.clear();const std::string replay(200,'c');
+  RiscDiagnostics::line(replay.c_str());RiscDiagnostics::poll();
+  assert(captured==replay.substr(0,64));
+  host=false;RiscDiagnostics::poll();
+  host=true;for(unsigned i=0;i<6;++i) RiscDiagnostics::poll();
+  assert(captured==replay.substr(0,64)+"\n"+replay+"\n");
+#else
   for(unsigned n:{127u,128u,129u,200u,255u}){
     std::string line(n,'a');captured.clear();RiscDiagnostics::line(line.c_str());
     assert(captured==line+"\n");
@@ -59,6 +90,12 @@ int main(){
   host=false;host=true;assert(RiscPlatform::console.availableForWrite()==0);
   idle=true;captured.clear();RiscDiagnostics::poll();captured.clear();
   RiscDiagnostics::line(std::string(200,'c').c_str());assert(captured==std::string(200,'c')+"\n");
+#endif
   // No record was chopped into another one, and no disconnected-host wait ran.
-  RiscPlatform::console.end();puts("Actual native Console/line sink: 127..255-byte records, default 8 KiB burst, full-buffer backpressure, reconnect and drain PASS");
+  RiscPlatform::console.end();
+#if RISC_STAGE_LOGS
+  puts("Actual native Console/line sink: bounded stage retention, owner drain, overflow and reconnect replay PASS");
+#else
+  puts("Actual native Console/line sink: 127..255-byte records, default 8 KiB burst, full-buffer backpressure, reconnect and drain PASS");
+#endif
 }
