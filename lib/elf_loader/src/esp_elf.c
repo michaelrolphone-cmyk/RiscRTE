@@ -702,16 +702,6 @@ int esp_elf_relocate(esp_elf_t *elf, const uint8_t *pbuf)
         result = -EINVAL;
         goto perf_complete;
     }
-#if CONFIG_ELF_LOADER_BUS_ADDRESS_MIRROR
-    /* Relocation owns a freshly initialized image. Refuse reuse BEFORE section
-     * metadata or allocation custody can be changed. An invalid repeat must
-     * not route through cleanup and free a previously retained/live mapping. */
-    if (elf->ptext || elf->pdata || elf->internal_v1.tag ||
-        elf->internal_v1.text_owner || elf->internal_v1.data_owner) {
-        result = -EINVAL;
-        goto perf_complete;
-    }
-#endif
     if (!esp_elf_privileged_os_cpu_relocation_enter_v1(elf)) {
         result = -EPERM;
         goto perf_complete;
@@ -823,6 +813,17 @@ static int esp_elf_relocate_impl(esp_elf_t *elf, const uint8_t *pbuf)
     if (!elf || !pbuf) {
         return -EINVAL;
     }
+
+#if CONFIG_ELF_LOADER_BUS_ADDRESS_MIRROR
+    /* Only inspect a mapping after scope admission. A nested or foreign
+     * relocation must fail with EPERM before reading another owner's image.
+     * Refuse reuse without mutating or freeing live sections. The caller
+     * still leaves the scope and retires any one-use grant. */
+    if (elf->ptext || elf->pdata || elf->internal_v1.tag ||
+        elf->internal_v1.text_owner || elf->internal_v1.data_owner) {
+        return -EINVAL;
+    }
+#endif
 
     ehdr    = (const elf32_hdr_t *)pbuf;
     shdr    = (const elf32_shdr_t *)(pbuf + ehdr->shoff);

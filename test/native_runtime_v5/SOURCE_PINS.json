@@ -172,7 +172,7 @@
   "lib/hal/RuntimeImageCacheConfig.h": "6c8398502e6e25cb39da5862c4c1af254a60d6093fb7318383eb7ff1ecf01079",
   "lib/hal/RuntimeImagePressure.h": "f2bd2e6b7ef451ea9e0af0c55bd73ec1d5675832bc15bc1a55b58115296f34f0",
   "lib/hal/StorageGeneration.h": "b0f61f618d814ac07c699fb83040d3909a7554b79b0a6d16d21e52e95c30efd5",
-  "platformio.ini": "a022157c3929d8854ed4e7e26b1dee5b44567b2e3fc5f145ad9a8f3b75e0733d",
+  "platformio.ini": "5ab41c3d8c28af94ec0b21a5f5d994ace35e127ed1f5ae8add6adaf225d787a0",
   "sdk/app/RiscAppCatalogV1.h": "34550d01d90513459ff7f3284681c4c108af9e64d5c20af6ae4696a1c051b0c5",
   "sdk/app/RiscAppDataExportV1.h": "56f9afd075f0fe3d8e7e8cdbec2d34813018dfe6cb3de3f18b326c4de948cddd",
   "sdk/app/RiscAppDataV1.h": "9eb18840ea691f88e85cca6ede3de4833467745ec29225a51a58cb84c0aac84e",
@@ -321,7 +321,7 @@
   "src/runtime/update/Version.h": "e6f3df0a6152e250dcc7056c075c07c3bf3c57c7f4a28e59c98ac0d409e122a7",
   "test/RuntimeFileFixture.h": "df77a4dd03b54d5f7ce16d67f161b553785be97773519ebe72a18ac9718f6e03",
   "test/drivers/stubs/esp_dlfcn.h": "b3dccf49f0d673560d6793af41f075117711c362c57bc2463db3fe49605a6395",
-  "test/native_worker_v5/PACKAGE_PINS.json": "f37338090ade61f000c86f8c3af0b5965f071a512c09ae134910a5e00d28e0e1",
-  "test/native_worker_v5/SOURCE_PINS.json": "a2787121f26a12617f421a1fd06d8896febb0d690c62b842e8991f896a1a7bd5",
+  "test/native_worker_v5/PACKAGE_PINS.json": "ad7465dccc449ac89c688657be774544190fc5b70fcb44e8fffa5106e5ebe7f4",
+  "test/native_worker_v5/SOURCE_PINS.json": "fc0e7f62f571f61ea14f717ebfc97f1c00c9452aac75bbdbc15d589c6bbc83cb",
   "test/run_native_runtime_v5.py": "623154d6b3240511095cc3b0355925393955383d267661a50b824d5a2c0ccf8a"
 }
