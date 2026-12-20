@@ -54,6 +54,13 @@ static RiscDma::Reservation authority({nativeOwned,
  [](size_t,bool)->int32_t{return 0;},
  [](size_t)->int32_t{return failRetire?RISC_DMA_PLATFORM:RISC_DMA_OK;}});
 }
+// The fixture links the real LittleFS mount fence. Model the independent
+// AppData writer here, as the target-only FreeRTOS writer is absent.
+namespace RiscAppDataMount {bool retained();bool held();}
+namespace RiscAppData {
+static bool writerPending=false;
+bool exitSafe(){return !writerPending && !RiscAppDataMount::retained() && !RiscAppDataMount::held();}
+}
 namespace NativeStorageWorker {bool idle(){return true;}}
 namespace NativeSdmmc {bool closed(){return NS::closed();}}
 namespace NativeSleep {bool stackReady(){return true;}}
@@ -126,7 +133,10 @@ extern "C" void test_atomic_app(unsigned hook,unsigned){
  assert(app->sleep_prepare(&sleepToken)==RISC_RUNTIME_SLEEP_OK&&sleepToken&&NS::closed());
  // The copied production deepReady must refuse both an active callback and
  // a completed-but-unreleased resident descriptor, without touching SD custody.
- assert(deepReady());uint64_t workerToken=0;
+ assert(deepReady());
+ RiscAppData::writerPending=true;assert(!deepReady());
+ RiscAppData::writerPending=false;assert(deepReady());
+ uint64_t workerToken=0;
  assert(NativeResidentWorker::authority.start(1,[](void*,const risc_worker_control_v1*){},nullptr,4096,1,0,&workerToken)==0);
  assert(!deepReady());NativeResidentWorker::pending(NativeResidentWorker::argument);
  assert(!deepReady());

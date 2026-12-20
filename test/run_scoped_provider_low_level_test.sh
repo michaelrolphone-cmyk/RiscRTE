@@ -37,3 +37,15 @@ cc -DRISC_NATIVE_ESP_IDF="$cohort" "${flags[@]}" "$repo/test/scoped_provider_low
   "$repo/lib/elf_loader/src/esp_privileged_manifest_imports.c" -o "$build/test"
 "$build/test" "$build"
 done
+
+# Inspect relocations for the Xtensa-only GCC PIC inventory. Host linkers do
+# not implement the complete target arithmetic ABI. The native target build
+# separately resolves these references against its own compiler runtime.
+cc -DRISC_NATIVE_ESP_IDF=1 -D__XTENSA__=1 "${flags[@]}" -c \
+  "$repo/lib/elf_loader/src/esp_elf_symbol.c" -o "$build/xtensa-symbols.o"
+nm -u "$build/xtensa-symbols.o" | awk '{print $NF}' > "$build/xtensa-imports"
+for symbol in __nedf2 __gedf2 __eqdf2 __ledf2 __fixdfdi __fixsfdi __fixunsdfdi __fixunssfdi \
+              __udivdi3 __umoddi3 __fixdfsi __floatsidf __floatdidf __floatundidf __extendsfdf2 \
+              __adddf3 __muldf3 __subdf3 __truncdfsf2 __bswapsi2 __bswapdi2 __ashldi3 __lshrdi3; do
+  grep -Fxq "$symbol" "$build/xtensa-imports" || { echo "missing target helper $symbol" >&2; exit 1; }
+done

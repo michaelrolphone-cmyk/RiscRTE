@@ -37,7 +37,7 @@
   "lib/elf_loader/src/esp_elf.c": "9e58e5dacca056b405bdb5046265342e10129d009977fc410d058358aa08ec1a",
   "lib/elf_loader/src/esp_elf_adapter.c": "3cb17cb9a5a366a4df9be1072a404923e6936e9b4f444279c0fca9c988970b6a",
   "lib/elf_loader/src/esp_elf_internal_load_v1.inc": "7e23af838cea640cf1ab7201fd9d5306bf82098a3fba90cb17a639c4f2d59859",
-  "lib/elf_loader/src/esp_elf_symbol.c": "ec3a84b41db13d37b97a968355e044e2087fe457704a6b9365baf03f7ee7003c",
+  "lib/elf_loader/src/esp_elf_symbol.c": "0a55d812e7adf8ae7e03d760356cdb80ee268f1bdb16e15960bca4a9b6201510",
   "lib/elf_loader/src/esp_elf_validate.c": "494bed699206e71d7e28a0817862b70f6c1533b931304e050a7ad1bd80f19b3b",
   "lib/elf_loader/src/esp_privileged_elf.c": "70881fb54843bcc6076e4064eb23b07bf732141ebc6c6b325ff8f8c45b1083d2",
   "lib/elf_loader/src/esp_privileged_imports.c": "6dafb2f1ccd053b0ff11b009c0cbf8f7dc997cca470b6345da527942c6d5d2d9",
