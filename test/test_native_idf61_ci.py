@@ -163,7 +163,7 @@ class NativeCiWorkflow(unittest.TestCase):
         workflow = self.workflow()
         for revision in ('364bdd9ba58edd3f6fe1dc16d361db53d6de81af',
                          '86876d56d5b60cce494c922916e8f22fbc553f2a',
-                         'fdef773ea7649744e53af66c5c1381c82de84a58'):
+                         '80ecd3ae41e4340223984419c857d0adfb63022e'):
             self.assertIn('source: ' + revision, workflow)
         self.assertIn('IMAGE_HELPER_SOURCE: 364bdd9ba58edd3f6fe1dc16d361db53d6de81af', workflow)
         self.assertIn('python tests/test_current_native_fixture.py', workflow)

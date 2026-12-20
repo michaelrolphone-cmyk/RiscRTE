@@ -10,11 +10,21 @@
 #include <RiscHciControllerStatusV1.h>
 #include <RiscPlatformClockWaitV1.h>
 #include <RiscProviderSyncV1.h>
+#include <RiscPsramCacheV1.h>
+#include "runtime/workers/ResidentWorker.h"
+#include "runtime/dma/DmaReservation.h"
 #include "runtime/storage/StorageWorker.h"
 #include <RiscStorageWorkerAdmissionV1.h>
 #include <RiscHttpTimeV1.h>
+#include <RiscHttpClientV2.h>
+#include <RiscTimeSampleV1.h>
 #include <RiscRadioIqResourceV1.h>
 #include <RiscUsbPhyResourceV1.h>
+#if RISC_NATIVE_ESP_IDF && defined(RISC_ENABLE_RADIO_IQ)
+#include <esp_heap_caps.h>
+#include <new>
+#include <type_traits>
+#endif
 #ifndef RISC_NATIVE_STORAGE_CUSTODY
 #define RISC_NATIVE_STORAGE_CUSTODY 0
 #endif
@@ -24,6 +34,7 @@ struct StorageWorkBackend {
  bool (*prepare)();bool (*isWorker)();void (*delayMs)(uint32_t);
  int32_t (*admitApplication)(const risc_storage_volume_api_v1*,const char*,uint32_t,const uint8_t*,uint32_t*)=nullptr;
  int32_t (*admitDriver)(const risc_storage_volume_api_v1*,const char*,uint32_t,const uint8_t*,uint32_t*)=nullptr;
+ int32_t (*validateData)(const risc_storage_volume_api_v1*,const char*,uint32_t,const uint8_t*,uint32_t*)=nullptr;
 };
 // Lowest hardware boundary. Production uses ESP-IDF; host models emulate only
 // pins, controllers and register/byte transfers, not driver/capability behavior.
@@ -76,6 +87,7 @@ struct Hardware {
   bool (*i2sOpenRx)(uint8_t,uint8_t,uint8_t,uint32_t)=nullptr;
   bool (*i2sRead)(uint8_t,int16_t*,size_t,size_t*,uint32_t)=nullptr;
   const risc_http_client_v1* httpClient=nullptr;
+  const risc_http_client_v2* httpClientV2=nullptr;
   bool (*httpIdle)()=nullptr;
   bool (*httpSafe)()=nullptr;
   // Generic native mutation exclusion; healthy activity need not revoke KV.
@@ -132,6 +144,16 @@ struct Hardware {
   bool (*deepPrepare)()=nullptr;
   bool (*deepCancel)()=nullptr;
   const DisplayBackend* displayBackend=nullptr;
+  RiscWorkers::ResidentWorker* residentWorker=nullptr; // native, explicitly selected per device
+  // Selected board policy over the already validated device descriptor. No
+  // implicit route authority follows from requesting the capability.
+  uint32_t (*dmaRoutes)(const risc_hardware_device_v1&)=nullptr;
+  RiscDma::Reservation* dmaReservation=nullptr; // explicitly selected device-scoped SDK authority
+  const risc_psram_cache_v1* psramCache=nullptr; // explicit qualified native config only
+
+  const risc_time_sample_api_v1* timeSample=nullptr;
+  bool (*timeSampleIdle)()=nullptr;
+  bool (*timeSampleSafe)()=nullptr;
 };
 // Compiled-in custody seam only. No SDK export, application grant or default
 // selection. Hooks run only on the native owner and must outlive attachment.
@@ -146,6 +168,13 @@ struct NativeStorageCustody {
 };
 class Port final {
  public:
+  // A device sync table consumes a distinct Runtime platform registration.
+  // Explicit provider counts above the old ceiling must not reserve impossible
+  // physical tables merely because software-only provider rows were added.
+  // Preserve every existing <=40 layout.
+  static constexpr size_t SyncCapacity = RuntimeProviders::GraphV2::kMaxModules>40 &&
+      RISC_PLATFORM_CAPACITY<RuntimeProviders::GraphV2::kMaxModules ?
+      RISC_PLATFORM_CAPACITY : RuntimeProviders::GraphV2::kMaxModules;
   explicit Port(Hardware hardware):hw_(hardware){}
   Port(const Port&)=delete; Port& operator=(const Port&)=delete;
   bool bind(RiscBoot::Runtime&);
@@ -183,6 +212,50 @@ class Port final {
   bool nativeDiscoveryBusy() const;
 #endif
   const RiscBoot::Runtime* runtime_=nullptr;
+  // Native IQ targets reserve a fixed internal bank. Allocate only the rows
+  // selected by the validated graph, still in internal SRAM. Entries never
+  // move after publication and follow the Port's retained-custody lifetime.
+  template<class T,size_t Limit> class ScopeTable {
+#if RISC_NATIVE_ESP_IDF && defined(RISC_ENABLE_RADIO_IQ)
+    T* rows_=nullptr;
+    size_t capacity_=0;
+   public:
+    ScopeTable()=default;
+    ScopeTable(const ScopeTable&)=delete;
+    ScopeTable& operator=(const ScopeTable&)=delete;
+    ~ScopeTable(){if(rows_)heap_caps_free(rows_);}
+    bool prepare(size_t count){
+      static_assert(std::is_trivially_destructible<T>::value,"Scope rows cannot own external resources");
+      static_assert(Limit<=SIZE_MAX/sizeof(T),"Scope allocation overflow");
+      if(rows_ || count>Limit)return false;
+      if(!count)return true;
+      void* storage=heap_caps_aligned_alloc(alignof(T),count*sizeof(T),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+      if(!storage)return false;
+      rows_=new(storage) T[count]();
+      capacity_=count;
+      return true;
+    }
+#else
+    T rows_[Limit]{};
+    static constexpr size_t capacity_=Limit;
+   public:
+#endif
+    size_t capacity()const{return capacity_;}
+    T& operator[](size_t i){return rows_[i];}
+    const T& operator[](size_t i)const{return rows_[i];}
+    T* begin(){return rows_;}
+    const T* begin()const{return rows_;}
+    T* end(){return capacity_?rows_+capacity_:rows_;}
+    const T* end()const{return capacity_?rows_+capacity_:rows_;}
+  };
+  struct WorkerScope {Port*port=nullptr;uint64_t instance=0;risc_resident_worker_api_v1 api{};};
+  ScopeTable<WorkerScope,RuntimeProviders::GraphV2::kMaxModules> workers_;
+  size_t workerCount_=0;
+  struct DmaScope {Port*port=nullptr;uint64_t instance=0;uint32_t routes=0;risc_dma_reservation_api_v1 api{};};
+  ScopeTable<DmaScope,RuntimeProviders::GraphV2::kMaxModules> dmas_;
+  size_t dmaCount_=0;
+  bool dmaIdle()const{return !hw_.dmaReservation||hw_.dmaReservation->idle();}
+  bool residentWorkerIdle()const{return !hw_.residentWorker||hw_.residentWorker->idle();}
   struct Sync {
     Port* port=nullptr; uint64_t instance=0;
  #if RISC_NATIVE_STORAGE_CUSTODY
@@ -190,13 +263,14 @@ class Port final {
  #endif
     struct Lock { uint64_t token=0; bool held=false; } locks[RISC_PROVIDER_SYNC_MAX_LOCKS]{};
     risc_provider_sync_api_v1 api{};
-  } syncs_[RuntimeProviders::GraphV2::kMaxModules];
+  };
+  ScopeTable<Sync,SyncCapacity> syncs_;
   struct Gpio { Port* port=nullptr; uint64_t instance=0,input=0,output=0,pullup=0; risc_gpio_sdmmc_api_v1 api{}; } gpios_[16];
   struct StorageWork {Gpio*gpio=nullptr;risc_storage_work_scope_v1 scope{};
  #if RISC_NATIVE_STORAGE_CUSTODY
     uint64_t serial=0,bindOwnerCalls=0;uint32_t bindings=0;bool submitted=false,touched=false;
  #endif
-    risc_storage_work_io_v1 io{};risc_storage_worker_admission_v2 api{};uint64_t sectors=0;bool opened=false,fault=false,powerClaimed=false;} storageWork_;
+    risc_storage_work_io_v1 io{};risc_storage_worker_admission_v3 api{};uint64_t sectors=0;bool opened=false,fault=false,powerClaimed=false;} storageWork_;
   bool storageWorkBusy()const {return hw_.storageWork&&hw_.storageWork->mailbox&&!hw_.storageWork->mailbox->idle();}
  #if RISC_NATIVE_STORAGE_CUSTODY
   NativeStorageCustody nativeStorageCustody_{};
@@ -249,12 +323,16 @@ class Port final {
   risc_platform_clock_wait_v1 clock_{};
   risc_realtime_control_api_v1 realtime_{};
   risc_http_client_time_v1 http_{};
+  risc_http_client_v2 httpV2_{};
   RiscBoot::EntropyBackend entropy_{};
   static int32_t entropyFill(void*,uint64_t,void*,uint32_t);
   bool entropyIdle(uint64_t owner=0) const;
   bool entropySafe() const;
   RiscBoot::TcpListenerBackend tcp_{};
   static int32_t tcpConnect(void*,uint64_t,const risc_tcp_listen_v1*,uint64_t*);
+  static int32_t udpBind(void*,uint64_t,const risc_tcp_listen_v1*,uint64_t*);
+  static int32_t udpReceive(void*,uint64_t,uint64_t,void*,uint32_t,uint32_t*,risc_tcp_listen_v1*);
+  static int32_t udpSend(void*,uint64_t,uint64_t,const void*,uint32_t,const risc_tcp_listen_v1*);
   static int32_t tcpConnected(void*,uint64_t,uint64_t);
   static int32_t tcpListen(void*,uint64_t,const risc_tcp_listen_v1*,uint64_t*);
   static int32_t tcpAccept(void*,uint64_t,uint64_t,uint64_t*);
@@ -341,6 +419,15 @@ class Port final {
   static bool radioScanStart(void*,uint64_t);
   static bool radioScanPoll(void*,uint64_t,garden_radio_scan_result_v1*);
   static bool radioScanCancel(void*,uint64_t);
+  static int32_t httpOpenV2(void*,const risc_http_request_v2*,uint64_t*);
+  static int32_t httpAdvanceV2(void*,uint64_t);
+  static int32_t httpReadV2(void*,uint64_t,void*,uint32_t,uint32_t*);
+  static int32_t httpInfoV2(void*,uint64_t,risc_http_response_v2*);
+  static int32_t httpCloseV2(void*,uint64_t);
+  static int32_t timeSampleOpen(void*,const risc_time_sample_request_v1*,uint64_t*);
+  static int32_t timeSampleStep(void*,uint64_t,risc_time_sample_v1*);
+  static int32_t timeSampleClose(void*,uint64_t);
+  risc_time_sample_api_v1 timeSample_{};
   static int32_t httpOpen(void*,const risc_http_request_v1*,uint64_t*);
   static int32_t httpOpenWithTime(void*,const risc_http_request_v1*,const char*,uint64_t*);
   static int32_t httpRead(void*,uint64_t,void*,uint32_t,uint32_t*);

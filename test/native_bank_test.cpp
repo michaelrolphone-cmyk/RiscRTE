@@ -44,6 +44,10 @@ static const char* unavailableImport=nullptr;
 // Resolver availability is the native I/O boundary in this adapter harness.
 // The separate scoped-loader suite exercises the real target resolver table.
 #if RISC_NATIVE_ESP_IDF
+// This bank fixture selects ABI 2. Its resolver has no worker ABI 5
+// implementations. Do not alias the ABI 2 import set into a worker policy.
+extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v5(
+    const char*,uint32_t){return false;}
 extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v2(
 #else
 extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v1(
@@ -97,6 +101,7 @@ uint32_t FakeEsp::getFlashChipSize()const{return flash.size();}
 void FakeEsp::restart(){++restarts;}
 uint32_t millis(){return ticks;}
 void vTaskDelay(unsigned n){ticks+=n*delayScale;if(++delays==unsafeAfterDelay)operationEnabled=false;}
+unsigned uxTaskGetStackHighWaterMark(void* task){assert(!task);return 1537;}
 esp_err_t esp_flash_read(esp_flash_t*,void* out,uint32_t off,uint32_t n){++nativeFlashReads;nativeFlashBytes+=n;if(off+n>flash.size())return -1;memcpy(out,flash.data()+off,n);return 0;}
 const esp_partition_t* esp_partition_find_first(esp_partition_type_t t,esp_partition_subtype_t st,const char* label){for(auto& p:table)if(p.type==t && p.subtype==st && !strcmp(label,p.label))return &p;return nullptr;}
 esp_err_t esp_partition_read(const esp_partition_t* p,size_t off,void* out,size_t n){
@@ -273,6 +278,7 @@ static std::vector<uint8_t> validatedBootloader(const char* path){
  assert(hex==RISC_TEST_BOOTLOADER_SHA256);
  return boot;
 }
+#include "image_envelope_fixture.h"
 #include "cohort_native.inc"
 #include "boot_path_native.inc"
 #include "compact_image_native.inc"
@@ -282,11 +288,27 @@ static std::vector<uint8_t> validatedBootloader(const char* path){
 #include "native_bank_app_data_export_admission.inc"
 #endif
 int main(int argc,char** argv){
+ risc_memory_heap_snapshot_v1 stack{sizeof(stack),RISC_MEMORY_STACK_HEADROOM,0,0,0};
+#if RISC_NATIVE_ESP_IDF
+ assert(RiscCpu::memoryHeap(&stack)==RISC_MEMORY_OK);
+ assert(stack.total_bytes==1537 && stack.free_bytes==1537 && stack.largest_block==1537);
+#else
+ assert(RiscCpu::memoryHeap(&stack)==RISC_MEMORY_UNSUPPORTED);
+#endif
+#ifdef RISC_PAIRED_APP_DATA_EXPANDED
+ static_assert(RiscUpdate::StoreAbi==3 && RiscUpdate::StoreBytes==0x550000 && RiscUpdate::FirmwareBytes==0x260000);
+ static_assert(RiscUpdate::StoreOffset[0]==0x2f0000 && RiscUpdate::StoreOffset[1]==0xaa0000);
+ static_assert(RiscUpdate::FirmwareOffset[0]==0x10000 && RiscUpdate::FirmwareOffset[1]==0x840000);
+#endif
  assert(argc>=2);std::string mode=argv[1];
  assert(verifyRollbackLater());
+ if(mode=="cohort-envelope"){assert(argc==4);cohortEncoded=true;cohortNative(argv[2],argv[3]);return 0;}
  if(mode=="preserving-native"||mode=="preserving-native-close"){assert(argc==4);preservingNative(argv[2],argv[3],mode=="preserving-native-close");return 0;}
 #ifdef RISC_NATIVE_BANK_PROVIDER_TEST
  if(mode=="native-export-admission" || mode=="native-export-close"){assert(argc==3);nativeAppDataExportAdmission(argv[2],mode=="native-export-close");return 0;}
+ if(mode=="native-envelope-owner"){assert(argc==3);nativeProviderAdmission(argv[2],0,false,false,1);return 0;}
+ if(mode=="native-envelope-unsafe"){assert(argc==3);nativeProviderAdmission(argv[2],0,false,false,3);return 0;}
+ if(mode=="native-envelope-close"){assert(argc==3);nativeProviderAdmission(argv[2],0,false,false,4);return 0;}
  if(mode=="native-provider-admission"){assert(argc==3);nativeProviderAdmission(argv[2]);return 0;}
  if(mode=="native-provider-custody-owner"){assert(argc==3);nativeProviderAdmission(argv[2],1);return 0;}
  if(mode=="native-provider-custody-storage"){assert(argc==3);nativeProviderAdmission(argv[2],2);return 0;}

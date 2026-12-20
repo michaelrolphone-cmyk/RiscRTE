@@ -10,7 +10,11 @@ retained unchanged.
 | --- | --- | --- |
 | T-Watch | 74f7491dc470b92dfa41fce41bf0c500f3714a94 | 364bdd9ba58edd3f6fe1dc16d361db53d6de81af |
 | Waveshare | 25c7151a1ac47e1a19a55b93c4cc3eaf2d4a4298 | 86876d56d5b60cce494c922916e8f22fbc553f2a |
-| X4 | a9009a5d774ae7060b9f298fdcbc81be6c22cc17 | fdef773ea7649744e53af66c5c1381c82de84a58 |
+| X4 | a9009a5d774ae7060b9f298fdcbc81be6c22cc17 | 80ecd3ae41e4340223984419c857d0adfb63022e |
+
+The X4 qualifier changes only the startup verifier, its packaging receipt
+consumer, and their regression fixtures from the earlier X4 pin. It does not change product composition or
+the historical factory/SD baselines.
 
 The host fixture binds both metadata roots explicitly and reads each cohort ELF
 through the candidate Runtime image source. Production admission, role/import

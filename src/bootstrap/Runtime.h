@@ -41,11 +41,13 @@ namespace RiscExperimental { class NativeAtomicKeyValue; }
 #include "runtime/sleep/RetainedWake.h"
 #include <memory>
 #include "runtime/drivers/ProviderGraphV2.h"
+#include "runtime/drivers/DeviceProviderExecutorV2.h"
 #include "runtime/streams/ProviderQueueHost.h"
 #include "runtime/streams/AppStreamSessions.h"
 #include <RiscRuntimeV1.h>
 #include <RiscDiagnosticCheckpointV1.h>
 #include <RiscResidentShellV1.h>
+#include <RiscResidentAttentionV1.h>
 #include <RiscRealtimeV1.h>
 #include <RiscPlatformRealtimeV1.h>
 #include <RiscProviderPromotionV1.h>
@@ -59,6 +61,9 @@ namespace RuntimeProviders { struct NativeProviderPolicySnapshotV1; }
 namespace RiscUpdate { struct NativeAppDataExportPolicyV1; struct NativeAppDataExportPolicyV2; }
 namespace RiscExperimental { class NativeRuntimeStoragePin; }
 namespace RiscBoot {
+#if defined(RISC_NATIVE_RUNTIME_CALLER_TEST) && RISC_NATIVE_RUNTIME_CALLER_TEST == 1
+class RuntimeNativeCallerTestPeer;
+#endif
 class Runtime;
 struct Port {
   bool (*owner)();
@@ -140,6 +145,15 @@ struct Port {
   // Optional final endpoint teardown. Unlike shutdown/session reset, successful
   // stop disables transport admission before native provider grants are released.
   bool (*serialFilesStop)()=nullptr;
+  // Explicit product transfer policy; absent preserves ordinary app lifecycle.
+  // Poll copies USB bytes only. Enter runs solely in the full-ready parked lane.
+  void (*serialFilesPoll)()=nullptr;
+  bool (*serialTransferRequested)()=nullptr;
+  void (*serialTransferEnter)()=nullptr;
+#endif
+#if RISC_NATIVE_SETTINGS_LIFECYCLE
+  // Opt in to a bounded first-entry discovery window. Pure owner RAM query.
+  bool (*nativeEntryPending)()=nullptr;
 #endif
 };
 class Runtime final {
@@ -190,6 +204,9 @@ class Runtime final {
   // default, app-policy and driver image paths, with their expected entry role.
   // No module is mapped or executed. Duplicate instances share one inspection.
   bool inspectImages(bool (*inspect)(void*,const char* path,bool driver),void*) const;
+  // Pure prepared-authority query; exact internal ordinary app path only.
+  // Excludes all image-source policies and any path also used by a driver.
+  bool ordinaryImageEnvelopeAllowed(const char* absolutePath) const;
   // Exact prepared driver only; returns the graph-owned immutable policy copy.
   const RuntimeProviders::NativeProviderPolicyV1* nativeProviderPolicyForImage(const char* absolutePath) const;
   bool uses(uint64_t instance,const char* capability,uint32_t api) const;
@@ -200,11 +217,13 @@ class Runtime final {
   bool health(risc_runtime_health_v1*);
   bool monotonicMs(uint32_t*);
   bool acquire(const char*,uint32_t,uint64_t,risc_runtime_capability_v1*);
+  bool bootProviderAbsent(const char*) const;
   bool release(risc_runtime_capability_v1*);
   void yield(uint32_t);
   bool diagnostic(const char*);
   bool confirmBoot();
   bool exitRequested()const;
+  bool serialTransferRequested()const;
   bool retainInvocation();
   bool streamClient(risc_stream_client_v1*);
   bool residentClient(risc_resident_client_v1*);
@@ -289,7 +308,10 @@ class Runtime final {
   // native grants and uses ordinary graph shutdown. Uncertainty pins custody.
   bool stopNativeFiles();
 #endif
-  bool active() const { return !sleepCalling_ &&
+  bool observing() const { return attentionRunning_; }
+  bool observationCall() { if(!attentionRunning_)return false;attentionViolation_=true;return true; }
+  bool apiVisible() const { return attentionRunning_ ? (!attentionViolation_ && !retained_ && invocation_==&mainInvocation_ && port_.owner()) : active(); }
+  bool active() const { if(attentionRunning_){attentionViolation_=true;return false;} return !sleepCalling_ &&
 #if RISC_NATIVE_SETTINGS_LIFECYCLE || RISC_NATIVE_SERIAL_FILES
     !nativeCheckpointRunning_ &&
 #endif
@@ -323,6 +345,9 @@ class Runtime final {
   Board& board() { return board_; }
   const Board& board() const { return board_; }
  private:
+#if defined(RISC_NATIVE_RUNTIME_CALLER_TEST) && RISC_NATIVE_RUNTIME_CALLER_TEST == 1
+  friend class RuntimeNativeCallerTestPeer; // hosted tests only, absent from firmware
+#endif
   friend class ::RiscExperimental::NativeRuntimeStoragePin; // compiled-in custody only, never an SDK import
   bool diagnosticCheckpointToken(uint64_t) const;
   bool failureEvidenceToken(uint64_t,bool healthy) const;
@@ -342,7 +367,7 @@ class Runtime final {
     char names[RuntimeProviders::GraphV2::kMaxRequirements][96]{};
     size_t count=0;
     bool explicitBinding[RuntimeProviders::GraphV2::kMaxRequirements]{};
-    bool coldBootStart=false;
+    bool coldBootStart=false,installedRetired=false;
     Runtime* sourceOwner=nullptr;uint64_t sourceVolume=0;int sourceDriver=-1;
     char sourcePath[193]{};bool internalFallback=false,sourceFiles=false;
   };
@@ -351,7 +376,7 @@ class Runtime final {
   bool registerNativeProvider(const Driver&, RuntimeProviders::SpecV2&, const RuntimeProviders::NativeProviderPolicyV1&);
   bool validateGraph();
   static void* openDriverImage(void*,const char*,const void*);
-  bool readRuntimeImage(const char*,RuntimeFileImage&,size_t expected=0,bool pinned=false);
+  bool readRuntimeImage(const char*,RuntimeFileImage&,size_t expected=0,bool pinned=false,bool allowEnvelope=false);
   static int readInternalImage(void*,const char*,::elf_file*);
   void* openInternalImage(const char*,bool cached=false);
   void serviceProviders();
@@ -367,6 +392,8 @@ class Runtime final {
   int32_t residentLoading(const char* absolute);
   int32_t runForeground(uint64_t,const char*,risc_resident_result_v1*);
   int32_t residentCheckpoint(uint64_t,const risc_resident_request_v1*,risc_resident_reply_v1*);
+  int32_t registerAttention(uint64_t,const risc_resident_attention_callbacks_v1*);
+  int32_t residentAttention(uint64_t,risc_resident_attention_v1*,uint32_t reject=0);
   int32_t residentExit(uint64_t);
   bool residentFailure(uint64_t,risc_resident_failure_v1*);
   void recordResidentFailure(uint32_t,int32_t,const char*,uint64_t);
@@ -486,6 +513,9 @@ class Runtime final {
   static int32_t tcpWrite(void*,uint64_t,const void*,uint32_t,uint32_t*);
   static int32_t tcpClose(void*,uint64_t);
   static int32_t tcpConnect(void*,const risc_tcp_listen_v1*,uint64_t*);
+  static int32_t udpBind(void*,const risc_tcp_listen_v1*,uint64_t*);
+  static int32_t udpReceive(void*,uint64_t,void*,uint32_t,uint32_t*,risc_tcp_listen_v1*);
+  static int32_t udpSend(void*,uint64_t,const void*,uint32_t,const risc_tcp_listen_v1*);
   static int32_t tcpConnected(void*,uint64_t);
   int32_t tcpResult(int32_t);
   bool providerPolicy(JsonObjectConst,ProviderStorage&);
@@ -616,7 +646,7 @@ class Runtime final {
   struct InstalledAppMetadata {char manifest[4097]{};uint32_t namespaceSlot=0;};
   MetadataArray<InstalledAppMetadata> installedMetadata_;
   struct InstallationState {
-    risc_installation_media_v1 api{};uint64_t volume=0,internalVolume=0;bool internalEnabled=false;uint32_t medium=0;char grants[4097]{},providerGrants[4097]{};bool providersEnabled=false;uint32_t namespaceFirst=0,namespaceCount=0,namespaceSlot=0;bool call=false;
+    risc_installation_driver_gate_v1 api{};uint64_t driverGateSerial=0,driverGateToken=0;uint64_t volume=0,internalVolume=0;bool internalEnabled=false;uint32_t medium=0;char grants[4097]{},providerGrants[4097]{};bool providersEnabled=false;uint32_t namespaceFirst=0,namespaceCount=0,namespaceSlot=0;bool call=false;
   };
   MetadataArray<InstallationState> installation_;
   std::unique_ptr<SettingsSession> settings_;
@@ -638,6 +668,9 @@ class Runtime final {
   static int32_t installationCheck(void*,const risc_install_candidate_v1*,uint32_t,risc_install_result_v1*,bool);
   static int32_t installationTransaction(void*,const risc_install_candidate_v1*,uint32_t,risc_install_result_v1*,bool,bool,const uint32_t* slots=nullptr,const uint32_t* media=nullptr);
   bool installationMutable(size_t)const;
+  static int32_t installationReserveDriver(void*,const char*,uint32_t,uint64_t*);
+  static int32_t installationReleaseDriver(void*,uint64_t);
+  static int32_t installationForgetDriver(void*,uint64_t);
   static int32_t installationProviders(void*,const risc_install_provider_v1*,uint32_t,bool);
   static int32_t installationProvidersMedia(void*,const risc_install_provider_v1*,const uint32_t*,uint32_t,bool);
   static int32_t installationProviderTransaction(void*,const risc_install_provider_v1*,const uint32_t*,uint32_t,bool);
@@ -806,11 +839,21 @@ class Runtime final {
   char residentContinuation_[256]{};
   FileOpenState residentTransferFileOpen_{};
   risc_resident_callbacks_v1 shellCallbacks_{};
+  risc_resident_attention_callbacks_v1 attentionCallbacks_{};
+  uint64_t attentionObservedToken_=0;
+  uint32_t attentionObservedManual_=0;
+  bool attentionRunning_=false;
+  mutable bool attentionViolation_=false;
   uint64_t shellToken_=0;
   risc_resident_failure_v1 lastFailure_{};
   risc_runtime_launch_failure_v1 launchFailure_{};
 
   RuntimeProviders::GrantV2 grants_[MaxDrivers]{};
+#if defined(RISC_NATIVE_ESP_IDF) && RISC_NATIVE_ESP_IDF && defined(RISC_CPU_SCOPE_V5_CANDIDATE) && RISC_CPU_SCOPE_V5_CANDIDATE == 1
+  RuntimePackages::DeviceProviderExecutorV2::NativeOwner nativeOwners_[MaxDrivers]{};
+#endif
+  bool startBootProvider(size_t);
+  bool closeBootProvider(size_t);
   Driver drivers_[MaxDrivers]{};
   size_t driverCount_=0,bootDriverCount_=0;
   char root_[256]{}, default_[256]{}, error_[192]{};

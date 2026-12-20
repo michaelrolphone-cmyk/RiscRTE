@@ -162,7 +162,21 @@ int main(int argc,char** argv) {
     size_t size;uint8_t* bytes=read_image(argv[1],"selected",&size);active_bytes=bytes;
     esp_elf_t module;inject=true;
     assert(!relocate_selected(&module,bytes,size,selected,2));
-    assert(relocated==6 && allocations);esp_elf_deinit(&module);assert(!allocations);
+    assert(relocated==6 && allocations);
+    /* A live mapping remains intact after ordinary and authorized reuse.
+     * The failed authorized attempt must leave the scope and consume its grant. */
+    const unsigned live=allocations;
+    unsigned char before[sizeof(module)];
+    memcpy(before,&module,sizeof(module));
+    assert(esp_elf_relocate(&module,bytes)==-EINVAL);
+    assert(begin_selected(selected,2));
+    assert(esp_elf_privileged_os_cpu_authorize_relocation_v1(&module));
+    assert(esp_elf_relocate(&module,bytes)==-EINVAL);
+    assert(!elf_find_sym("memcpy"));
+    assert(esp_elf_relocate(&module,bytes)==-EPERM);
+    assert(esp_elf_privileged_os_cpu_end_v1());
+    assert(relocated==6 && allocations==live && !memcmp(before,&module,sizeof(module)));
+    esp_elf_deinit(&module);assert(!allocations);
     assert(!esp_elf_privileged_os_cpu_scope_owned_v1());
     unsigned calls=custom_calls;assert(elf_find_sym("memcpy")==0x789a);assert(custom_calls==calls+1);
     fail_arch=true;

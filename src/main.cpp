@@ -4,6 +4,9 @@
 #include <RiscBuildIdentity.h>
 #include "ports/esp32s3/NativeRuntimeFiles.h"
 #include "ports/esp32s3/NativeSerialFiles.h"
+#if RISC_NATIVE_SERIAL_TRANSFER_MODE
+#include "ports/esp32s3/NativeSerialService.h"
+#endif
 #include "ports/esp32s3/NativeSerialStorageBinding.h"
 #include <esp_ota_ops.h>
 #include <esp_system.h>
@@ -111,14 +114,25 @@ RiscBoot::Port nativePort(RiscBoot::Port port){
   port.serialFilesControlCheckpoint=RiscCpu::NativeSerialFiles::controlCheckpoint;
   port.serialFilesShutdown=RiscCpu::NativeSerialFiles::shutdown;
   port.serialFilesStop=RiscCpu::NativeSerialFiles::stop;
+#if RISC_NATIVE_SERIAL_TRANSFER_MODE
+  port.serialFilesPoll=RiscDiagnostics::poll;
+  port.serialTransferRequested=RiscCpu::NativeSerialFiles::transferRequested;
+  port.serialTransferEnter=RiscCpu::NativeSerialFiles::enterTransferMode;
+#endif
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
   port.serialFilesReady=RiscCpu::NativeSettingsLifecycle::exitSafe;
 #endif
   port.sleepServicesReady=[](){return RiscCpu::NativeSerialFiles::exitSafe()
+#if RISC_NATIVE_SERIAL_TRANSFER_MODE
+    && !RiscCpu::NativeSerialFiles::transferRequested()
+#endif
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
     && RiscCpu::NativeSettingsLifecycle::exitSafe()
 #endif
     ;};
+#endif
+#if RISC_NATIVE_SETTINGS_LIFECYCLE && RISC_NATIVE_SETTINGS_ENTRY_WINDOW
+  port.nativeEntryPending=RiscCpu::NativeSettingsLifecycle::continuing;
 #endif
   return port;
 }
@@ -194,7 +208,7 @@ bool appExitSafe(){return RiscCpu::NativeSerialFiles::custodySafe() && RiscCpu::
   ;}
 bool providerStorageSafe(){return RiscCpu::NativeSerialFiles::custodySafe() && RiscCpu::NativeRuntimeFiles::custodySafe() &&
 #if RISC_NATIVE_PACKAGE_VOLUME
- RiscPackageVolume::exitSafe() &&
+ RiscPackageVolume::custodySafe() &&
 #endif
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
  (RiscCpu::NativeSettingsLifecycle::continuing()?cpu.nativeDiscoveryProviderSafe():cpu.providerStorageSafe())
@@ -209,7 +223,14 @@ bool providerStorageSafe(){return RiscCpu::NativeSerialFiles::custodySafe() && R
  && RiscAppData::custodySafe()
 #endif
  ;}
-bool restartSafe(){return RiscCpu::NativeSerialFiles::exitSafe() && RiscCpu::NativeRuntimeFiles::exitSafe() && cpu.restartResourcesSafe()
+bool packageIdle(){
+#if RISC_NATIVE_PACKAGE_VOLUME
+ return RiscPackageVolume::exitSafe();
+#else
+ return true;
+#endif
+}
+bool restartSafe(){return packageIdle() && RiscCpu::NativeSerialFiles::exitSafe() && RiscCpu::NativeRuntimeFiles::exitSafe() && cpu.restartResourcesSafe()
 #if RISC_NATIVE_FILE_SOURCE
  && RiscFileSource::resetSafe()
 #endif
@@ -221,7 +242,7 @@ bool restartSafe(){return RiscCpu::NativeSerialFiles::exitSafe() && RiscCpu::Nat
 #endif
  ;}
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
-bool updateStorageSafe(){return providerStorageSafe() && RiscCpu::NativeSettingsLifecycle::exitSafe();}
+bool updateStorageSafe(){return packageIdle() && providerStorageSafe() && RiscCpu::NativeSettingsLifecycle::exitSafe();}
 bool nativeOwnerCheckpoint(bool admitNew){return RiscCpu::NativeSettingsLifecycle::checkpoint(admitNew);}
 bool nativeDiscoveryCheckpoint(){return RiscCpu::NativeSettingsLifecycle::discoveryCheckpoint();}
 bool nativeSettingsShutdown(){return RiscCpu::NativeSettingsLifecycle::shutdown();}
@@ -290,6 +311,7 @@ void setup() {
 #endif
   RISC_STAGE_LOG("boot begin reset=%d wake=%lu setup_start_us=%llu",int(esp_reset_reason()),
                  (unsigned long)esp_sleep_get_wakeup_cause(),(unsigned long long)bootUs);
+  diagnosticLine("RiscRTE firmware " RISC_BUILD_VERSION);
   diagnosticLine(RISC_BUILD_IDENTITY);
   if(const uint32_t recovery=RiscCpu::NativeCrownRecovery::previousReason())
     diagnosticLine(recovery==1?"RTE_RECOVERY reset=crown-held-5000ms cleanup=bypassed":recovery==2?"RTE_RECOVERY reset=crown-exit-timeout cleanup=bypassed":"RTE_RECOVERY reset=crown-control-fault cleanup=bypassed");
@@ -367,6 +389,14 @@ void setup() {
     RiscBankStore::rejectBoot();
 #endif
     return; }
+#if RISC_NATIVE_STANDALONE_APP_DATA
+#if defined(RISC_PAIRED_BANKS) || !defined(RISC_PAIRED_APP_DATA) || !RISC_NATIVE_APP_DATA_MOUNT
+#error Standalone AppData requires explicit fenced AppData and a non-paired product
+#endif
+  const bool standaloneAppDataReady=RiscAppData::prepare(isOwner,[](){return cpu.providerStorageSafe();});
+  diagnosticFormat("RTE_STORAGE appdata=%s format_and_grow=disabled",standaloneAppDataReady?"mounted":"unavailable");
+  if(!standaloneAppDataReady)return; // No app receives an advertised writable store after a failed mount.
+#endif
 #ifdef RISC_PAIRED_BANKS
 #ifdef RISC_PAIRED_APP_DATA
   bool appDataReady;
@@ -546,6 +576,15 @@ void setup() {
     diagnosticLine("RTE_BOOT error=serial-file-admission");return;
   }
 #endif
+
+#if RISC_NATIVE_SERIAL_TRANSFER_MODE
+#ifndef RISC_PAIRED_BANKS
+#error "Dedicated serial transfer requires explicit paired-boot admission"
+#endif
+  if(!RiscCpu::NativeSerialFiles::enableTransferMode(RiscBankStore::transferAvailable)){
+    diagnosticLine("RTE_BOOT error=serial-transfer-admission");return;
+  }
+#endif
   RiscPerf::emit(59);
   RISC_STAGE_LOG("boot metadata-ready elapsed_us=%llu",(unsigned long long)(RiscDiagnostics::monotonicUs()-bootUs));
   diagnosticLine("RTE_BOOT board=validated drivers=admitted");
@@ -571,7 +610,11 @@ void setup() {
 void loop() {
 #if RISC_NATIVE_SERIAL_FILES
   // setup/run has returned: no application or provider callback is on-stack.
+#if RISC_NATIVE_SERIAL_TRANSFER_MODE
+  RiscCpu::NativeSerialFiles::serviceParkedOwner(serialRuntime);
+#else
   if(serialRuntime)serialRuntime->nativeFilesCheckpoint();
+#endif
 #endif
   cooperate(50);
 }

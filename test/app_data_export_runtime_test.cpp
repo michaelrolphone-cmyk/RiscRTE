@@ -1,3 +1,5 @@
+#include "runtime/update/PairedBank.h"
+#include "runtime/update/NativeAppDataExportPolicyV1.h"
 #include "bootstrap/Runtime.h"
 #include "runtime/storage/AppDataFiles.h"
 #include <cassert>
@@ -182,6 +184,83 @@ static void cohort(const Port& port){
  check(existingGrants,true);store(next,true);check(existingGrants,false);
  assert(!calls);puts("App-data export cohort preserves owner/grants/maps and consumes exact native-only initial delegation PASS");
 }
+// Exercise admission with real parsed stores and the existing Runtime fixtures.
+static void providerKeyCohort(Port port){
+  const auto old=source/"from",next=source/"to";
+  KeyValueBackend kv{nullptr,
+    [](void*,uint32_t,const char*,void*,uint32_t,uint32_t*){++calls;return int32_t(RISC_KEY_VALUE_IO);},
+    [](void*,uint32_t,const char*,const void*,uint32_t){++calls;return int32_t(RISC_KEY_VALUE_IO);},
+    RISC_KEY_VALUE_V2_BLOB_MAX};
+  port.keyValue=&kv;
+  auto setup=[&](const fs::path& dir,bool target){
+    store(dir,false);
+    JsonDocument id;
+    id["schema"]="riscrte.cohort";id["schema_version"]=1;id["product"]="fixture";
+    id["version"]=target?"1.1.0":"1.0.0";id["runtime_version"]="0.4.0";
+    id["source_repo"]="fixture/test";id["source_revision"]=std::string(40,target?'b':'a');
+    id["layout"]=RiscUpdate::Layout;id["store_abi"]=RiscUpdate::StoreAbi;
+    id["firmware_size"]=256;id["firmware_sha256"]=std::string(64,'1');
+    save(dir/"cohort.json",id);
+    auto boot=read(dir/"boot.json"),app=read(dir/"owner.json");
+    auto add=[&](const char* name,unsigned instance){
+      auto req=app["requires"].as<JsonArray>().add<JsonObject>();
+      req["capability"]=name;req["api"]=1;
+      auto grant=boot["app_capabilities"][2]["grants"].as<JsonArray>().add<JsonObject>();
+      grant["capability"]=name;grant["api"]=1;grant["instance_id"]=instance;
+    };
+    add("storage.key-value",3);
+    if(target){
+      add("countdown.control",0);
+      auto control=boot["drivers"].as<JsonArray>().add<JsonObject>();
+      control["manifest"]="control.json";
+      auto key=control["key_value"].to<JsonArray>().add<JsonObject>();
+      key["key"]="timer_cfg";key["namespace"]=3;key["access"]="read-write";
+      textFile(dir/"control.json",R"({"type":"driver","id":"countdown-control","version":"1.0.0","architecture":"xtensa-esp32s3","driver_abi":2,"file_name":"control.elf","requires":[{"capability":"storage.key-value.bound","api":1}],"provides":[{"capability":"countdown.control","api":1}]})");
+      textFile(dir/"control.elf","admission callback fixture");
+    }
+    save(dir/"owner.json",app);save(dir/"boot.json",boot);
+  };
+  setup(old,false);setup(next,true);
+  RiscTest::FileSources files({old.c_str(),next.c_str()});
+  auto current=std::make_unique<Runtime>(port);
+  assert(files.bind(*current) && current->prepare(old.c_str()));
+  auto check=[&](bool native,bool expected){
+    auto candidate=std::make_unique<Runtime>(Port{});
+    unsigned images=0;
+    auto inspect=[](void* p,const char*,bool){++*static_cast<unsigned*>(p);return true;};
+    const bool ok=native ? current->validateNativeCohort(*candidate,next.c_str(),inspect,&images,RiscUpdate::NativeAppDataExportPolicyV1{})
+                         : current->validateCohort(*candidate,next.c_str(),inspect,&images);
+    if(ok!=expected)std::cerr<<"Provider admission "<<ok<<" "<<candidate->error()<<std::endl;
+    assert(ok==expected && !calls);
+    if(ok)assert(images==4);
+  };
+  check(false,false);
+#ifdef RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+  check(true,true);
+#else
+  check(true,false);
+#endif
+  auto mutate=[&](const fs::path& path,auto change){
+    auto original=read(path),changed=original;
+    change(changed);save(path,changed);check(true,false);save(path,original);
+  };
+  mutate(old/"cohort.json",[](JsonDocument& j){j["source_revision"]=std::string(40,'c');});
+  mutate(next/"cohort.json",[](JsonDocument& j){j["version"]="1.1.1";});
+  mutate(next/"control.json",[](JsonDocument& j){j["id"]="unrelated-service";});
+  mutate(next/"control.json",[](JsonDocument& j){j["version"]="1.0.1";});
+  mutate(next/"boot.json",[](JsonDocument& j){j["drivers"][0]["key_value"][0]["key"]="timer_utc_cfg";});
+  mutate(next/"boot.json",[](JsonDocument& j){j["drivers"][0]["key_value"][0]["access"]="read";});
+  mutate(next/"boot.json",[](JsonDocument& j){
+    auto k=j["drivers"][0]["key_value"].as<JsonArray>().add<JsonObject>();
+    k["namespace"]=3;k["key"]="alarm_cfg";k["access"]="read-write";
+  });
+  mutate(next/"boot.json",[](JsonDocument& j){j["app_capabilities"][2]["grants"][1]["instance_id"]=4;});
+  mutate(next/"boot.json",[](JsonDocument& j){j["app_capabilities"][2]["grants"][0]["instance_id"]=42;});
+#ifdef RISC_NATIVE_PROVIDER_KEY_POLICY_HEADER
+  check(true,true);
+#endif
+  puts("Provider key cohort admission and preservation PASS");
+}
 int main(int argc,char** argv){
  assert(argc==4);source=argv[1];const std::string scenario=argv[2];mode=scenario=="retain"?1:scenario=="resident"?2:scenario=="resident-retain"?3:scenario=="admission-retain"?4:scenario=="unavailable"?5:0;
  RiscStorage::AppDataFiles files({nullptr,[](void*){return 0u;},[](void*){return true;},malloc,free});
@@ -192,6 +271,7 @@ int main(int argc,char** argv){
   [](void* c,uint32_t ns,const char* name,uint64_t revision,const void* bytes,uint32_t size){++calls;assert(ns==41 && running && !running->residentResetSafe());return static_cast<RiscStorage::AppDataFiles*>(c)->replace(ns,name,revision,bytes,size);},
   [](void* c){return backendSafe && static_cast<RiscStorage::AppDataFiles*>(c)->exitSafe();}};
  Port port{[](){return owned;},[](risc_runtime_health_v1*){return true;},[](uint32_t){},[](const char*){return true;}};port.appData=&backend;
+ if(scenario=="provider-key"){providerKeyCohort(port);return 0;}
  if(scenario=="policy"){policies(port);return 0;}if(scenario=="watch-policy"){watchPolicy(port,argv[3]);return 0;}if(scenario=="cohort"){cohort(port);return 0;}
  assert(files.replace(41,"state.bin",0,"init",4)==RISC_APP_DATA_OK);assert(files.replace(41,"readonly.bin",0,"read",4)==RISC_APP_DATA_OK);
  store(source,true,mode==2 || mode==3);static RiscTest::FileSources runtimeFiles11({source.c_str()});auto runtime=std::make_unique<Runtime>(port);assert(runtimeFiles11.bind(*runtime));running=runtime.get();assert(runtime->prepare(source.c_str()));

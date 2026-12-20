@@ -1,5 +1,7 @@
 # RiscRTE
 
+[Runtime 0.4.25 integration record and original review heads](docs/RUNTIME_INTEGRATION.md)
+
 An explicit, default-off [preserving provisioning source integration](docs/PROVISIONING_CURRENT_MAIN.md)
 adds bounded next-boot requests and session-private first-fetch time to the
 current native SDK6 Runtime while retaining serial and generic-file storage.

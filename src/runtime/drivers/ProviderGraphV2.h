@@ -134,7 +134,7 @@ class GraphV2 final {
   // must not retain the returned string across graph destruction.
   const char* matchingProviderId(size_t index, const char* capability,
                                  uint32_t api) const {
-    if (index >= count_ || !capability || !*capability || !api) return nullptr;
+    if (index >= count_ || nodes_[index].retired || !capability || !*capability || !api) return nullptr;
     const SpecV2& spec = nodes_[index].spec;
     return spec.provides && spec.id && spec.api == api &&
                    std::strcmp(spec.provides, capability) == 0 ? spec.id : nullptr;
@@ -147,18 +147,35 @@ class GraphV2 final {
   // Friendship is an API boundary, not a memory-isolation guarantee.
   friend class ::RuntimePackages::DeviceProviderExecutorV2;
   friend class ::RiscBoot::Runtime;
+  // Selected native-only Runtime/executor lifecycle; never ordinary acquire.
+  // Policy must be the exact Graph-owned snapshot returned by nativePolicyFor.
+  GrantV2 stageNativeTaskOwner(const NativeProviderPolicyV1*);
+  bool nativeTaskMapping(GrantV2,const NativeProviderPolicyV1*,uint64_t*);
+  bool commitNativeTaskOwner(GrantV2,const NativeProviderPolicyV1*,uint64_t);
+  enum class NativeClosePreparation : uint8_t { Accepted, Refused, Retained };
+  enum class NativeCloseReadiness : uint8_t { Ready, Pending, Retained };
+  NativeClosePreparation prepareNativeTaskClose(GrantV2,const NativeProviderPolicyV1*,uint64_t,uint32_t);
+  NativeClosePreparation prepareNativeStagedClose(GrantV2,const NativeProviderPolicyV1*);
+  NativeCloseReadiness nativeStagedCloseReady(GrantV2,const NativeProviderPolicyV1*);
+  NativeCloseReadiness nativeTaskCloseReady(GrantV2,const NativeProviderPolicyV1*,uint64_t);
+  bool nativeTaskIdentity(GrantV2,const NativeProviderPolicyV1*,size_t&) const;
   bool addManagerValidatedPrivileged(const SpecV2& spec, const NativeProviderPolicyV1&);
   const NativeProviderPolicyV1* nativePolicyFor(const char* id, const char* capability, uint32_t api, uint64_t instance) const;
   bool addChecked(const SpecV2& spec, const NativeProviderPolicyV1*);
   // Runtime-only atomic metadata publication. Existing slots must be fully
   // unloaded; staged declarations never execute code or acquire resources.
   bool metadataMutable(size_t index) const;
+  bool reservePackageMutation(const char* id);
+  bool retirePackageMutation();
+  void releasePackageMutation() { packageMutationId_[0]=0; }
+  char packageMutationId_[96]{};
   bool publishOrdinaryBatch(const SpecV2*,const size_t* slots,size_t count,bool checkOnly);
 
 
   enum class Visit : uint8_t { Idle, Visiting, Active, Releasing };
   struct Node {
     SpecV2 spec{};
+    bool retired=false;
     OwnedNodeV2* owned = nullptr;
     ModuleV2 module;
     Visit visit = Visit::Idle;
@@ -200,8 +217,8 @@ class GraphV2 final {
 
   int find(const char* capability, uint32_t api) const;
   int findProvider(const char* id, const char* capability, uint32_t api, uint64_t instance = 0) const;
-  GrantV2 acquireIndex(size_t index);
-  bool activate(size_t index);
+  GrantV2 acquireIndex(size_t index,bool stageNative=false);
+  bool activate(size_t index,bool stageNative=false);
   bool releaseDependencies(size_t index);
   bool deactivateIfUnused(size_t index);
 };

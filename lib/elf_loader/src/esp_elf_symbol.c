@@ -69,6 +69,20 @@ extern unsigned int __fixunsdfsi(double a);
 extern int __gtdf2(double a, double b);
 extern double __floatunsidf(unsigned int i);
 extern double __divdf3(double a, double b);
+#if defined(__XTENSA__)
+/* Pure compiler arithmetic helpers used by the pinned GCC15 PIC ABI. These
+ * grant no OS, device, allocator or task authority. Keep signedness/width exact. */
+extern int __nedf2(double,double), __gedf2(double,double), __eqdf2(double,double), __ledf2(double,double);
+extern int64_t __fixdfdi(double), __fixsfdi(float);
+extern uint64_t __fixunsdfdi(double), __fixunssfdi(float), __udivdi3(uint64_t,uint64_t), __umoddi3(uint64_t,uint64_t);
+extern int __fixdfsi(double);
+extern double __floatsidf(int), __floatdidf(int64_t), __floatundidf(uint64_t), __extendsfdf2(float);
+extern double __adddf3(double,double), __muldf3(double,double), __subdf3(double,double);
+extern float __truncdfsf2(double);
+extern uint32_t __bswapsi2(uint32_t);
+extern uint64_t __bswapdi2(uint64_t);
+extern uint64_t __ashldi3(uint64_t, int), __lshrdi3(uint64_t, int);
+#endif
 
 static const char *TAG = "ELF_SYMBOL";
 // Ordinary app relocations receive invocation-owned allocators. Privileged
@@ -78,6 +92,17 @@ extern uintptr_t native_app_memory_symbol(const char *name);
 /** @brief Libc public functions symbols look-up table */
 
 static const struct esp_elfsym g_esp_libc_elfsyms[] = {
+#if defined(__XTENSA__)
+    /* Only the Xtensa runtime provides this complete soft-float inventory.
+     * Host compilers use their own built-ins and different runtime libraries. */
+    ESP_ELFSYM_EXPORT(__nedf2), ESP_ELFSYM_EXPORT(__gedf2), ESP_ELFSYM_EXPORT(__eqdf2), ESP_ELFSYM_EXPORT(__ledf2),
+    ESP_ELFSYM_EXPORT(__fixdfdi), ESP_ELFSYM_EXPORT(__fixsfdi), ESP_ELFSYM_EXPORT(__fixunsdfdi), ESP_ELFSYM_EXPORT(__fixunssfdi),
+    ESP_ELFSYM_EXPORT(__udivdi3), ESP_ELFSYM_EXPORT(__umoddi3), ESP_ELFSYM_EXPORT(__fixdfsi),
+    ESP_ELFSYM_EXPORT(__floatsidf), ESP_ELFSYM_EXPORT(__floatdidf), ESP_ELFSYM_EXPORT(__floatundidf), ESP_ELFSYM_EXPORT(__extendsfdf2),
+    ESP_ELFSYM_EXPORT(__adddf3), ESP_ELFSYM_EXPORT(__muldf3), ESP_ELFSYM_EXPORT(__subdf3), ESP_ELFSYM_EXPORT(__truncdfsf2),
+    ESP_ELFSYM_EXPORT(__bswapsi2), ESP_ELFSYM_EXPORT(__bswapdi2),
+    ESP_ELFSYM_EXPORT(__ashldi3), ESP_ELFSYM_EXPORT(__lshrdi3),
+#endif
 
     /* string.h
      *
@@ -352,4 +377,32 @@ uintptr_t elf_find_sym_default(const char *sym_name)
 #else
     return 0;
 #endif
+}
+
+bool esp_elf_privileged_selected_import_supported_with_diagnostics_v5(
+    const char *symbol, uint32_t diagnostic_abi)
+{
+    if (!esp_elf_privileged_os_cpu_abi_supported(5) ||
+        !esp_elf_privileged_diagnostic_abi_supported_v1(diagnostic_abi)) return false;
+    if (diagnostic_abi == 1 && symbol && (!strcmp(symbol, "printf") ||
+        !strcmp(symbol, "puts") || !strcmp(symbol, "putchar"))) return true;
+    return esp_elf_privileged_selected_import_supported_v5(symbol);
+}
+
+bool esp_elf_privileged_selected_import_supported_v5(const char *symbol)
+{
+    if (!esp_elf_privileged_os_cpu_abi_supported(5) || !symbol || !symbol[0]) return false;
+#define RISC_OS_CPU_SYMBOL(name) if (!strcmp(symbol, #name)) return true;
+#include "private/privileged_os_cpu_symbols_v5.def"
+#undef RISC_OS_CPU_SYMBOL
+#ifdef CONFIG_ELF_LOADER_LIBC_SYMBOLS
+    bool compatible = false;
+#define RISC_PUBLIC_LIBC_COMPAT_SYMBOL(name) if (!strcmp(symbol, #name)) compatible = true;
+#include "private/privileged_public_libc_compat_v2.def"
+#undef RISC_PUBLIC_LIBC_COMPAT_SYMBOL
+    if (!compatible) return false;
+    for (const struct esp_elfsym *entry = g_esp_libc_elfsyms; entry->name; ++entry)
+        if (entry->sym && !strcmp(symbol, entry->name)) return true;
+#endif
+    return false;
 }

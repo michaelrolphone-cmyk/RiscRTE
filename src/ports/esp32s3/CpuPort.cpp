@@ -1,4 +1,9 @@
 #include "CpuPort.h"
+#include "NativeInfrastructureRecovery.h"
+#if RISC_NATIVE_STILL_CAMERA
+#include <RiscStillCameraV1.h>
+extern "C" const risc_still_camera_v1* risc_product_still_camera();
+#endif
 #include "NativeSerialFiles.h"
 #include "HciBounds.h"
 #if RISC_NATIVE_SETTINGS_LIFECYCLE
@@ -59,6 +64,7 @@ bool Port::radioSharedReady() const {
   return !hw_.radioIdle || hw_.radioIdle();
 }
 bool Port::providerStorageSafe() const {
+  if(!residentWorkerIdle()||!dmaIdle())return false;
   if(display_.closing)return false;
   if(nativeStoragePinned())return false;
   if((storageWork_.gpio && !storageWorkBusy() && storageWork_.fault) || sdmmc_.closing || !tcpSafe() || !entropySafe())return false;
@@ -66,6 +72,7 @@ bool Port::providerStorageSafe() const {
   if(!available() || sleepRetained_ || transferring_ || iq_.closing || (iq_.token&&!iq_.worker))return false;
   for(size_t i=0;i<syncCount_;++i)for(const auto& lock:syncs_[i].locks)if(lock.held)return false;
   if(hw_.httpSafe && !hw_.httpSafe())return false;
+  if(hw_.timeSampleSafe && !hw_.timeSampleSafe())return false;
   for(const auto& pin:pins_)if(pin.held && !pin.retiredHeld)return false;
   for(const auto& c:i2ss_)if(c.closing)return false;
   for(const auto& c:radios_)if(c.closing)return false;
@@ -80,6 +87,7 @@ bool Port::appExitSafe() const {
   for(const auto& pin:pins_)if(pin.wakeModes)return false;
   if(!tcpIdle() || !entropyIdle())return false;
   if(hw_.httpIdle && !hw_.httpIdle())return false;
+  if(hw_.timeSampleIdle && !hw_.timeSampleIdle())return false;
   for(const auto& c:i2ss_)if(c.token)return false;
   for(const auto& c:radios_)if(c.active || c.serviceLease)return false;
   if(hw_.maintenanceIdle && !hw_.maintenanceIdle())return false;
@@ -92,6 +100,7 @@ bool Port::nativeDiscoveryBusy() const {
 #endif
 #if RISC_NATIVE_STORAGE_CUSTODY
 bool Port::nativeDiscoveryProviderSafe() const {
+  if(!residentWorkerIdle()||!dmaIdle())return false;
   if(!nativeStoragePinned())return providerStorageSafe();
   if(!nativeStorageHeld(nativeStorageLease_))return false;
   if((storageWork_.gpio && !storageWorkBusy() && storageWork_.fault) || sdmmc_.closing || !tcpSafe() || !entropySafe())return false;
@@ -99,6 +108,7 @@ bool Port::nativeDiscoveryProviderSafe() const {
   if(!available() || sleepRetained_ || transferring_ || iq_.closing || (iq_.token&&!iq_.worker))return false;
   for(size_t i=0;i<syncCount_;++i)for(const auto& lock:syncs_[i].locks)if(lock.held)return false;
   if(hw_.httpSafe && !hw_.httpSafe())return false;
+  if(hw_.timeSampleSafe && !hw_.timeSampleSafe())return false;
   for(const auto& pin:pins_)if(pin.held && !pin.retiredHeld)return false;
   for(const auto& c:i2ss_)if(c.closing)return false;
   for(const auto& c:radios_)if(c.closing)return false;
@@ -114,6 +124,7 @@ bool Port::nativeDiscoveryAppExitSafe() const {
   for(const auto& pin:pins_)if(pin.wakeModes)return false;
   if(!tcpIdle() || !entropyIdle())return false;
   if(hw_.httpIdle && !hw_.httpIdle())return false;
+  if(hw_.timeSampleIdle && !hw_.timeSampleIdle())return false;
   for(const auto& c:i2ss_)if(c.token)return false;
   for(const auto& c:radios_)if(c.active || c.serviceLease)return false;
   if(hw_.maintenanceIdle && !hw_.maintenanceIdle())return false;
@@ -131,23 +142,50 @@ bool Port::restartResourcesSafe() const {
   for(const auto& pin:pins_)if(pin.wakeModes)return false;
   if(!tcpIdle() || !entropyIdle())return false;
   if(hw_.httpIdle && !hw_.httpIdle())return false;
+  if(hw_.timeSampleIdle && !hw_.timeSampleIdle())return false;
   for(const auto& c:i2ss_)if(c.token)return false;
   for(const auto& c:radios_)if(c.active || c.serviceLease)return false;
   if(hci_.token || (hw_.hciIdle && !hw_.hciIdle()))return false;
   return true;
 }
 bool Port::quiescent() const {
+  if(!residentWorkerIdle()||!dmaIdle())return false;
   if(storageWork_.gpio || storageWorkBusy() || sdmmc_.token || sdmmc_.closing)return false;
   if(usb_.token || usb_.closing || (hw_.usbPhyIdle && !hw_.usbPhyIdle()))return false;
   if(iq_.token || iq_.closing)return false;
   for(size_t i=0;i<syncCount_;++i)for(const auto& lock:syncs_[i].locks)if(lock.token)return false;
   if(!tcpIdle() || !entropyIdle())return false;
   if(hw_.httpIdle && !hw_.httpIdle())return false;
+  if(hw_.timeSampleIdle && !hw_.timeSampleIdle())return false;
   if(hw_.maintenanceIdle && !hw_.maintenanceIdle())return false;
   for(const auto& c:radios_)if(c.token || c.active || c.closing || c.serviceLease)return false;
   if(hci_.token || hci_.closing || (hw_.hciIdle && !hw_.hciIdle()))return false;
   for(const auto& p:pins_)if(p.owner && !p.retiredHeld)return false;
   return !poisoned_;
+}
+int32_t Port::timeSampleOpen(void* context,const risc_time_sample_request_v1* request,uint64_t* out){
+  if(out)*out=0;
+  auto& p=*static_cast<Port*>(context);
+  if(!p.available() || p.sleepRetained_ || p.transferring_ || !p.hw_.timeSample)return RISC_TIME_SAMPLE_CONTEXT;
+#if RISC_NATIVE_SETTINGS_LIFECYCLE
+  if(p.nativeDiscoveryBusy())return RISC_TIME_SAMPLE_BUSY;
+#endif
+  if(!p.providerStorageSafe())return RISC_TIME_SAMPLE_RETAINED;
+  p.transferring_=true;const auto result=p.hw_.timeSample->open(p.hw_.timeSample->context,request,out);p.transferring_=false;return result;
+}
+int32_t Port::timeSampleStep(void* context,uint64_t token,risc_time_sample_v1* out){
+  auto& p=*static_cast<Port*>(context);
+  if(!p.available() || p.sleepRetained_ || p.transferring_ || !p.hw_.timeSample)return RISC_TIME_SAMPLE_CONTEXT;
+#if RISC_NATIVE_SETTINGS_LIFECYCLE
+  if(p.nativeDiscoveryBusy())return RISC_TIME_SAMPLE_BUSY;
+#endif
+  if(!p.providerStorageSafe())return RISC_TIME_SAMPLE_RETAINED;
+  p.transferring_=true;const auto result=p.hw_.timeSample->step(p.hw_.timeSample->context,token,out);p.transferring_=false;return result;
+}
+int32_t Port::timeSampleClose(void* context,uint64_t token){
+  auto& p=*static_cast<Port*>(context);
+  if(!p.hw_.owner || !p.hw_.owner() || p.sleeping_ || p.sleepRetained_ || p.transferring_ || !p.hw_.timeSample)return RISC_TIME_SAMPLE_CONTEXT;
+  p.transferring_=true;const auto result=p.hw_.timeSample->close(p.hw_.timeSample->context,token);p.transferring_=false;return result;
 }
 int32_t Port::httpOpen(void* context,const risc_http_request_v1* request,uint64_t* out){
   if(out)*out=0;
@@ -187,6 +225,42 @@ int32_t Port::httpClose(void* context,uint64_t token){
   auto& p=*static_cast<Port*>(context);
   if(!p.hw_.owner || !p.hw_.owner() || p.sleeping_ || p.sleepRetained_ || p.transferring_ || !p.hw_.httpClient)return RISC_HTTP_CLOSED;
   p.transferring_=true;const auto result=p.hw_.httpClient->close(p.hw_.httpClient->context,token);p.transferring_=false;return result;
+}
+int32_t Port::httpOpenV2(void* context,const risc_http_request_v2* request,uint64_t* out){
+  if(out)*out=0;
+  auto& p=*static_cast<Port*>(context);
+  if(!p.available() || p.sleepRetained_ || p.transferring_ || !p.hw_.httpClientV2)return RISC_HTTP_CLOSED;
+  #if RISC_NATIVE_SETTINGS_LIFECYCLE
+  if(p.nativeDiscoveryBusy())return RISC_HTTP_BUSY;
+#endif
+  if(!p.providerStorageSafe())return RISC_HTTP_RETAINED;
+  p.transferring_=true;const auto result=p.hw_.httpClientV2->open(p.hw_.httpClientV2->context,request,out);p.transferring_=false;return result;
+}
+int32_t Port::httpReadV2(void* context,uint64_t token,void* out,uint32_t size,uint32_t* count){
+  if(count)*count=0;
+  auto& p=*static_cast<Port*>(context);
+  if(!p.available() || p.sleepRetained_ || p.transferring_ || !p.hw_.httpClientV2)return RISC_HTTP_CLOSED;
+  #if RISC_NATIVE_SETTINGS_LIFECYCLE
+  if(p.nativeDiscoveryBusy())return RISC_HTTP_BUSY;
+#endif
+  if(!p.providerStorageSafe())return RISC_HTTP_RETAINED;
+  p.transferring_=true;const auto result=p.hw_.httpClientV2->read(p.hw_.httpClientV2->context,token,out,size,count);p.transferring_=false;return result;
+}
+int32_t Port::httpInfoV2(void* context,uint64_t token,risc_http_response_v2* out){
+  auto& p=*static_cast<Port*>(context);
+  if(!p.available() || p.sleepRetained_ || p.transferring_ || !p.hw_.httpClientV2)return RISC_HTTP_CLOSED;
+  return p.hw_.httpClientV2->info(p.hw_.httpClientV2->context,token,out);
+}
+int32_t Port::httpCloseV2(void* context,uint64_t token){
+  auto& p=*static_cast<Port*>(context);
+  if(!p.hw_.owner || !p.hw_.owner() || p.sleeping_ || p.sleepRetained_ || p.transferring_ || !p.hw_.httpClientV2)return RISC_HTTP_CLOSED;
+  p.transferring_=true;const auto result=p.hw_.httpClientV2->close(p.hw_.httpClientV2->context,token);p.transferring_=false;return result;
+}
+int32_t Port::httpAdvanceV2(void* context,uint64_t token){
+  auto& p=*static_cast<Port*>(context);
+  if(!p.available()||p.sleepRetained_||p.transferring_||!p.hw_.httpClientV2)return RISC_HTTP_CLOSED;
+  if(!p.providerStorageSafe())return RISC_HTTP_RETAINED;
+  p.transferring_=true;const auto result=p.hw_.httpClientV2->advance(p.hw_.httpClientV2->context,token);p.transferring_=false;return result;
 }
 bool Port::gpioScope(const RiscBoot::Runtime& runtime,const RiscBoot::Board::Device& selected,Gpio& gpio){
   gpio.port=this;gpio.instance=selected.hardware.instance_id;
@@ -232,6 +306,20 @@ bool Port::bind(RiscBoot::Runtime& runtime){
   if(bound_ || !available() || !hw_.now || !hw_.sleep || !hw_.gpioOpen || !hw_.gpioWrite || !hw_.gpioRead || !hw_.gpioPwm || !hw_.gpioClose ||
      !hw_.i2cOpen || !hw_.i2cTransfer || !hw_.i2cClose || !hw_.spiOpen || !hw_.spiBegin || !hw_.spiTransfer || !hw_.spiEnd || !hw_.spiClose)return false;
   bound_=true;runtime_=&runtime;
+  const auto& board=runtime.board();
+#if RISC_NATIVE_ESP_IDF && defined(RISC_ENABLE_RADIO_IQ)
+  // Preflight every row before registering any callback. Each selected row
+  // also consumes a distinct platform slot, including on multi-role devices.
+  size_t workers=0,dmas=0,syncs=0;
+  for(size_t n=0;n<board.deviceCount();++n){
+    const uint64_t id=board.deviceAt(n)->hardware.instance_id;
+    workers+=runtime.uses(id,RISC_RESIDENT_WORKER_CAPABILITY,1);
+    dmas+=runtime.uses(id,RISC_DMA_RESERVATION_CAPABILITY,1);
+    syncs+=runtime.uses(id,RISC_PROVIDER_SYNC_CAPABILITY,RISC_PROVIDER_SYNC_API_V1);
+  }
+  if(workers+dmas+syncs>RISC_PLATFORM_CAPACITY || !workers_.prepare(workers) ||
+     !dmas_.prepare(dmas) || !syncs_.prepare(syncs))return false;
+#endif
   clock_.base={1,sizeof(clock_.base),this,[](void* c)->uint64_t{auto& p=*static_cast<Port*>(c);return p.hw_.owner()?p.hw_.now():0;},
     [](void* c,uint32_t ms){auto& p=*static_cast<Port*>(c);if(p.hw_.owner())p.hw_.sleep(ms>5000?5000:ms);}};
   if(hw_.schedulerWait){
@@ -241,6 +329,12 @@ bool Port::bind(RiscBoot::Runtime& runtime){
       return p.hw_.owner && p.hw_.owner() && ms && ms<=RISC_PLATFORM_CLOCK_WAIT_MAX_MS && p.hw_.schedulerWait && p.hw_.schedulerWait(ms);
     };
   }
+#if RISC_NATIVE_INFRA_RECOVERY
+  if(!runtime.registerPlatform("platform.recovery",1,RiscBoot::Runtime::Scope::Global,0,infrastructureRecovery()))return false;
+#endif
+#if RISC_NATIVE_STILL_CAMERA
+  if(!runtime.registerPlatform(RISC_STILL_CAMERA_CAPABILITY,1,RiscBoot::Runtime::Scope::Global,0,risc_product_still_camera()))return false;
+#endif
   if(!runtime.registerPlatform("platform.clock",1,RiscBoot::Runtime::Scope::Global,0,&clock_.base))return false;
   if(hw_.usbPhyIdle || hw_.usbPhySuspend || hw_.usbPhyResume){
     if(!hw_.usbPhyIdle || !hw_.usbPhySuspend || !hw_.usbPhyResume)return false;
@@ -285,7 +379,14 @@ bool Port::bind(RiscBoot::Runtime& runtime){
       [](void* c,uint64_t owner){return static_cast<Port*>(c)->tcpIdle(owner);},
       [](void* c){return static_cast<Port*>(c)->tcpSafe();}};
     if(b->connect && b->connected){tcp_.connect=tcpConnect;tcp_.connected=tcpConnected;}
+    if(b->datagram_bind && b->datagram_receive && b->datagram_send){tcp_.datagram_bind=udpBind;tcp_.datagram_receive=udpReceive;tcp_.datagram_send=udpSend;}
     if(!runtime.registerTcpListener(&tcp_))return false;
+  }
+  if(hw_.timeSample){
+    const auto* t=hw_.timeSample;
+    if(!hw_.timeSampleIdle || !hw_.timeSampleSafe || t->api_version!=1 || t->struct_size<sizeof(*t) || !t->open || !t->step || !t->close)return false;
+    timeSample_={1,sizeof(timeSample_),this,timeSampleOpen,timeSampleStep,timeSampleClose};
+    if(!runtime.registerPlatform(RISC_TIME_SAMPLE_CAPABILITY,1,RiscBoot::Runtime::Scope::Global,0,&timeSample_))return false;
   }
   if(hw_.httpClient){
     const auto* h=hw_.httpClient;
@@ -297,11 +398,59 @@ bool Port::bind(RiscBoot::Runtime& runtime){
     }
     if(!runtime.registerPlatform(RISC_HTTP_CLIENT_CAPABILITY,1,RiscBoot::Runtime::Scope::Global,0,&http_.base))return false;
   }
-  const auto& board=runtime.board();
+  if(hw_.httpClientV2){
+    const auto* h=hw_.httpClientV2;
+    if(!hw_.httpIdle||!hw_.httpSafe||h->api_version!=2||h->struct_size<sizeof(*h)||!h->open||!h->advance||!h->read||!h->info||!h->close)return false;
+    httpV2_={2,sizeof(httpV2_),this,httpOpenV2,httpAdvanceV2,httpReadV2,httpInfoV2,httpCloseV2};
+    if(!runtime.registerPlatform(RISC_HTTP_CLIENT_CAPABILITY,2,RiscBoot::Runtime::Scope::Global,0,&httpV2_))return false;
+  }
   for(size_t n=0;n<board.deviceCount();++n){
     const auto& d=*board.deviceAt(n);const uint64_t id=d.hardware.instance_id;
+    if(runtime.uses(id,RISC_DMA_RESERVATION_CAPABILITY,1)){
+      if(!hw_.dmaReservation||!hw_.dmaRoutes||dmaCount_>=dmas_.capacity())return false;
+      const uint32_t routes=hw_.dmaRoutes(d.hardware);
+      if(!routes||(routes&~RISC_DMA_ROUTES_ALL))return false;
+      auto& c=dmas_[dmaCount_++];c.port=this;c.instance=id;c.routes=routes;
+      c.api={1,sizeof(c.api),&c,
+        [](void*x){auto&c=*static_cast<DmaScope*>(x);return c.port->available()&&!c.port->sleepRetained_&&!c.port->transferring_&&c.port->hw_.dmaReservation->owner();},
+        [](void*x,uint32_t route,uint64_t*out,risc_dma_channel_v1*channel)->int32_t{
+          auto&c=*static_cast<DmaScope*>(x);if(out)*out=0;
+          if(!c.port->available()||c.port->sleepRetained_||c.port->transferring_)return RISC_DMA_CONTEXT;
+          if(route<RISC_DMA_SPI2||route>RISC_DMA_RMT0||!(c.routes&RISC_DMA_ROUTE_BIT(route)))return RISC_DMA_INVALID;
+          return c.port->hw_.dmaReservation->reserve(c.instance,route,out,channel);},
+        [](void*x,uint64_t t)->int32_t{auto&c=*static_cast<DmaScope*>(x);return c.port->hw_.dmaReservation->release(c.instance,t);},
+        [](void*x,uint64_t t,risc_dma_irq_handler_v1 fn,void*arg)->int32_t{
+          auto&c=*static_cast<DmaScope*>(x);
+          if(!c.port->available()||c.port->sleepRetained_||c.port->transferring_)return RISC_DMA_CONTEXT;
+          return c.port->hw_.dmaReservation->irqClaim(c.instance,t,fn,arg);},
+        [](void*x,uint64_t t,bool enable)->int32_t{auto&c=*static_cast<DmaScope*>(x);
+          if(enable&&(!c.port->available()||c.port->sleepRetained_||c.port->transferring_))return RISC_DMA_CONTEXT;
+          return c.port->hw_.dmaReservation->irqEnable(c.instance,t,enable);},
+        [](void*x,uint64_t t)->int32_t{auto&c=*static_cast<DmaScope*>(x);return c.port->hw_.dmaReservation->irqRetire(c.instance,t);}};
+      if(!runtime.registerPlatform(RISC_DMA_RESERVATION_CAPABILITY,1,RiscBoot::Runtime::Scope::Device,id,&c.api))return false;
+    }
+    if(runtime.uses(id,RISC_RESIDENT_WORKER_CAPABILITY,1)){
+      if(!hw_.residentWorker||workerCount_>=workers_.capacity())return false;
+      auto& c=workers_[workerCount_++];c.port=this;c.instance=id;
+      c.api={1,sizeof(c.api),&c,
+        [](void*x){auto&c=*static_cast<WorkerScope*>(x);return c.port->available()&&!c.port->sleepRetained_&&!c.port->transferring_&&c.port->hw_.residentWorker->owner();},
+        [](void*x,risc_worker_entry_v1 fn,void*arg,uint32_t stack,uint32_t priority,int32_t core,uint64_t*out)->int32_t{
+          auto&c=*static_cast<WorkerScope*>(x);if(out)*out=0;
+          if(!c.port->available()||c.port->sleepRetained_||c.port->transferring_)return RISC_WORKER_CONTEXT;
+          return c.port->hw_.residentWorker->start(c.instance,fn,arg,stack,priority,core,out);},
+        [](void*x,uint64_t t)->int32_t{auto&c=*static_cast<WorkerScope*>(x);return c.port->hw_.residentWorker->cancel(c.instance,t);},
+        [](void*x,uint64_t t,uint32_t ms)->int32_t{auto&c=*static_cast<WorkerScope*>(x);return c.port->hw_.residentWorker->join(c.instance,t,ms);},
+        [](void*x,uint64_t t)->int32_t{auto&c=*static_cast<WorkerScope*>(x);return c.port->hw_.residentWorker->release(c.instance,t);}};
+      if(!runtime.registerPlatform(RISC_RESIDENT_WORKER_CAPABILITY,1,RiscBoot::Runtime::Scope::Device,id,&c.api))return false;
+    }
+    if(runtime.uses(id,RISC_PSRAM_CACHE_CAPABILITY,1)){
+      const auto* cache=hw_.psramCache;
+      if(!cache || cache->api_version!=1 || cache->struct_size<sizeof(*cache) || !cache->cache_line_bytes ||
+         cache->cache_line_bytes>4096 || (cache->cache_line_bytes&(cache->cache_line_bytes-1)) || !cache->writeback)return false;
+      if(!runtime.registerPlatform(RISC_PSRAM_CACHE_CAPABILITY,1,RiscBoot::Runtime::Scope::Device,id,cache))return false;
+    }
     if(runtime.uses(id,RISC_PROVIDER_SYNC_CAPABILITY,RISC_PROVIDER_SYNC_API_V1)){
-      if(syncCount_==RuntimeProviders::GraphV2::kMaxModules)return false;
+      if(syncCount_>=syncs_.capacity())return false;
       auto& c=syncs_[syncCount_++];c.port=this;c.instance=id;
       c.api={RISC_PROVIDER_SYNC_API_V1,sizeof(c.api),&c,syncOwner,syncCreate,syncTryLock,syncUnlock,syncDestroy};
       if(!runtime.registerPlatform(RISC_PROVIDER_SYNC_CAPABILITY,RISC_PROVIDER_SYNC_API_V1,RiscBoot::Runtime::Scope::Device,id,&c.api))return false;
@@ -567,7 +716,7 @@ bool Port::radioIqClaim(void* context,uint64_t* out){
   if(!context || !out)return false;
   auto& c=*static_cast<RadioIq*>(context);auto& p=*c.port;
   if(c.token || c.closing || !p.providerStorageSafe() || p.usb_.token || p.usb_.closing ||
-     (p.hw_.usbPhyIdle&&!p.hw_.usbPhyIdle()) || (p.hw_.httpIdle&&!p.hw_.httpIdle()) ||
+     (p.hw_.usbPhyIdle&&!p.hw_.usbPhyIdle()) || (p.hw_.httpIdle&&!p.hw_.httpIdle()) || (p.hw_.timeSampleIdle&&!p.hw_.timeSampleIdle()) ||
      (p.hw_.maintenanceIdle&&!p.hw_.maintenanceIdle()) ||
      !p.hw_.radioIdle || !p.hw_.radioIdle() || !p.hw_.hciIdle || !p.hw_.hciIdle() || p.hci_.token ||
      !p.hw_.radioIqReady)return false;
@@ -665,7 +814,7 @@ bool Port::radioLeave(void* context,uint64_t token){
   // Live TCP/TLS sockets depend on the station interface. Drain them first; a
   // rejected out-of-order leave is not itself failed native radio cleanup.
   if(!p.tcpIdle() || !p.entropyIdle())return false;
-  if(p.hw_.httpIdle && !p.hw_.httpIdle())return false;
+  if((p.hw_.httpIdle && !p.hw_.httpIdle()) || (p.hw_.timeSampleIdle && !p.hw_.timeSampleIdle()))return false;
   if(c.serviceLease)return false;
   if(c.operation)return radioAsyncCancel(context,token,c.operation)==RISC_RADIO_QUIESCENT;
   if(!c.active && !c.closing)return p.hw_.radioIdle();
@@ -857,7 +1006,7 @@ int32_t Port::lightSleepImpl(void* context,uint64_t token,bool active,uint32_t m
   if(p.iq_.closing || p.usb_.closing || !p.tcpSafe() || !p.entropySafe())return RISC_LIGHT_SLEEP_RETAINED;
   if(!p.tcpIdle() || !p.entropyIdle())return RISC_LIGHT_SLEEP_BUSY;
   if(p.usb_.token || (p.hw_.usbPhyIdle && !p.hw_.usbPhyIdle()))return RISC_LIGHT_SLEEP_BUSY;
-  if(p.storageLifecycleBusy() || p.sleeping_ || p.transferring_ || p.iq_.token || (p.hw_.httpIdle && !p.hw_.httpIdle()) ||
+  if(p.storageLifecycleBusy() || p.sleeping_ || p.transferring_ || p.iq_.token || (p.hw_.httpIdle && !p.hw_.httpIdle()) || (p.hw_.timeSampleIdle && !p.hw_.timeSampleIdle()) ||
      (p.hw_.maintenanceIdle && !p.hw_.maintenanceIdle()))return RISC_LIGHT_SLEEP_BUSY;
   if(p.display_.token)return RISC_LIGHT_SLEEP_BUSY;
   for(const auto& b:p.spiBuses_)if(b.held)return RISC_LIGHT_SLEEP_BUSY;
@@ -918,7 +1067,7 @@ int32_t Port::deepSleepImpl(void* context,uint64_t token,bool active,uint32_t ms
   if(!p.tcpIdle() || !p.entropyIdle())return RISC_DEEP_SLEEP_BUSY;
   if(p.runtime_ && !p.runtime_->residentResetSafe())return RISC_DEEP_SLEEP_BUSY;
   if(p.usb_.token || (p.hw_.usbPhyIdle && !p.hw_.usbPhyIdle()))return RISC_DEEP_SLEEP_BUSY;
-  if(p.storageLifecycleBusy() || p.sleeping_ || p.transferring_ || p.iq_.token || (p.hw_.httpIdle && !p.hw_.httpIdle()) ||
+  if(p.storageLifecycleBusy() || p.sleeping_ || p.transferring_ || p.iq_.token || (p.hw_.httpIdle && !p.hw_.httpIdle()) || (p.hw_.timeSampleIdle && !p.hw_.timeSampleIdle()) ||
      (p.hw_.maintenanceIdle && !p.hw_.maintenanceIdle()))return RISC_DEEP_SLEEP_BUSY;
   if(p.display_.token)return RISC_DEEP_SLEEP_BUSY;
   for(const auto& b:p.spiBuses_)if(b.held)return RISC_DEEP_SLEEP_BUSY;
@@ -1017,7 +1166,7 @@ int32_t Port::sleepSetImpl(void* context,uint64_t token,bool active,uint32_t ms,
   if(!p.tcpIdle() || !p.entropyIdle())return RISC_LIGHT_SLEEP_BUSY;
   if(deep && p.runtime_ && !p.runtime_->residentResetSafe())return RISC_LIGHT_SLEEP_BUSY;
   if(p.usb_.token || (p.hw_.usbPhyIdle && !p.hw_.usbPhyIdle()))return RISC_LIGHT_SLEEP_BUSY;
-  if(p.storageLifecycleBusy() || p.sleeping_ || p.transferring_ || p.iq_.token || (p.hw_.httpIdle && !p.hw_.httpIdle()) ||
+  if(p.storageLifecycleBusy() || p.sleeping_ || p.transferring_ || p.iq_.token || (p.hw_.httpIdle && !p.hw_.httpIdle()) || (p.hw_.timeSampleIdle && !p.hw_.timeSampleIdle()) ||
      (p.hw_.maintenanceIdle && !p.hw_.maintenanceIdle()))return RISC_LIGHT_SLEEP_BUSY;
   if(p.display_.token)return RISC_LIGHT_SLEEP_BUSY;
   for(const auto& b:p.spiBuses_)if(b.held)return RISC_LIGHT_SLEEP_BUSY;

@@ -66,6 +66,9 @@ class BasicWorker final {
     callback_=nullptr;context_=nullptr;return RISC_STORAGE_WORK_OK;
   }
   bool idle()const{return state_.load(std::memory_order_acquire)==State::Idle;}
+  // Owner only. Queued, running and completed-but-uncollected work all
+  // belong to exactly one operation until the owner retires its token.
+  bool owns(uint64_t token)const{return token && token_==token && !idle();}
   bool bound()const{return callback_!=nullptr;} // owner-only observation
  private:
   void retire(){token_=0;state_.store(State::Idle,std::memory_order_release);}

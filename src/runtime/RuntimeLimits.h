@@ -1,5 +1,18 @@
 #pragma once
 #include <cstddef>
+// Early scene compositions selected this spelling. Both flags must resolve to
+// the same bounded cohort. Legacy internal DRAM targets retain fixed storage.
+#ifdef RISC_RUNTIME_PROVIDER_CAPACITY
+#if defined(ESP_PLATFORM) && !defined(RISC_PAIRED_BANKS) && !defined(RISC_RUNTIME_METADATA_PSRAM)
+#error "Explicit scene provider capacity requires paired banks or PSRAM metadata"
+#endif
+#if defined(RISC_PROVIDER_CAPACITY) && RISC_PROVIDER_CAPACITY != RISC_RUNTIME_PROVIDER_CAPACITY
+#error "Conflicting provider capacity selections"
+#endif
+#ifndef RISC_PROVIDER_CAPACITY
+#define RISC_PROVIDER_CAPACITY RISC_RUNTIME_PROVIDER_CAPACITY
+#endif
+#endif
 namespace RiscLimits {
 // Cohort-capable targets already retain their Runtime metadata in PSRAM.
 // Preserve the exact legacy bounds where Runtime is statically placed in scarce
@@ -19,8 +32,8 @@ constexpr size_t DefaultProviders=28;
 // Explicit source composition selection. Default and legacy targets retain
 // their existing allocations. Changing this requires graph and memory evidence.
 #if defined(RISC_PROVIDER_CAPACITY)
-static_assert(RISC_PROVIDER_CAPACITY>=DefaultProviders && RISC_PROVIDER_CAPACITY<=40,
-              "provider capacity must preserve the cohort and stay within 40");
+static_assert(RISC_PROVIDER_CAPACITY>=DefaultProviders && RISC_PROVIDER_CAPACITY<=48,
+              "provider capacity must preserve the cohort and stay within 48");
 constexpr size_t Providers=RISC_PROVIDER_CAPACITY;
 #else
 constexpr size_t Providers=DefaultProviders;

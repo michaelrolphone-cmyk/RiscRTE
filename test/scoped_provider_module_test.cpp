@@ -193,3 +193,15 @@ int main(int argc,char** argv){
   admission(bytes,policy);failures(bytes,policy);retained(bytes,policy);streams(bytes,policy);
   std::puts("Selected provider ModuleV2: private graph binding, copied-byte hashing, failed start, leases and retained cleanup PASS");
 }
+
+
+// This host fixture covers only the existing legacy and ESP-IDF ABI 2 lanes.
+// Link the newer dispatch entries without simulating any ABI 5 behavior.
+#if defined(RISC_NATIVE_ESP_IDF) && RISC_NATIVE_ESP_IDF
+extern "C" bool esp_elf_privileged_selected_import_supported_with_diagnostics_v5(const char*,uint32_t) {
+  std::abort();
+}
+extern "C" int esp_elf_relocate_privileged_selected_diagnostics_v5(esp_elf_t*,const uint8_t*,size_t,const char* const*,size_t,uint32_t) {
+  std::abort();
+}
+#endif

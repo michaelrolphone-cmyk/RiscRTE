@@ -33,6 +33,11 @@ int main(int argc,char**argv){
   Port p(hardware());activePort=&p;
   RiscTest::FileSources rFiles0({root.c_str()});RiscBoot::Runtime r({owner,[](risc_runtime_health_v1*){return true;},[](uint32_t){},[](const char*){return true;},bind});assert(rFiles0.bind(r));
   assert(r.prepare(root.c_str())==valid);assert(p.syncCount_==expected && !io);
+#ifdef RISC_IQ_SCOPE_HEAP_TEST
+  assert(p.syncs_.capacity()==expected && !p.workers_.capacity() && !p.dmas_.capacity());
+  assert(IqScopeHeap::live==(expected?1u:0u));
+  if(expected)assert(IqScopeHeap::lastBytes==expected*sizeof(Port::Sync));
+#endif
   if(expected){
    auto& first=p.syncs_[0].api;
    assert(first.api_version==1 && first.struct_size==sizeof(first) && first.is_owner(first.context));
@@ -44,8 +49,26 @@ int main(int argc,char**argv){
   assert(p.quiescent());
  };
  prepare("",0);
+#ifdef RISC_IQ_SCOPE_HEAP_TEST
+ assert(!IqScopeHeap::calls);
+ IqScopeHeap::refuse=true;
+ prepare(R"({"manifest":"driver.json","instance_id":1})",0,false);
+ assert(IqScopeHeap::calls==1 && !IqScopeHeap::live);
+ IqScopeHeap::refuse=false;
+#endif
  prepare(R"({"manifest":"driver.json","instance_id":1})",1);
  prepare(R"({"manifest":"driver.json","instance_id":1},{"manifest":"driver.json","instance_id":2})",2);
+#ifdef RISC_IQ_SCOPE_HEAP_TEST
+ assert(!IqScopeHeap::live);
+ {
+  Port full(hardware());
+  assert(!full.syncs_.prepare(Port::SyncCapacity+1));
+  assert(full.syncs_.prepare(Port::SyncCapacity));
+  assert(full.syncs_.capacity()==Port::SyncCapacity);
+  assert(!full.syncs_[Port::SyncCapacity-1].port && !full.syncs_.prepare(1));
+ }
+ assert(!IqScopeHeap::live);
+#endif
  auto bad=manifest;auto pos=bad.find("platform.sync\",\"api\":1");assert(pos!=std::string::npos);
  bad.replace(pos,21,"platform.sync\",\"api\":2");save("driver.json",bad);
  prepare(R"({"manifest":"driver.json","instance_id":1})",0,false);

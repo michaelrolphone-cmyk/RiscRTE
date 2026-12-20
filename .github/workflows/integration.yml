@@ -10,6 +10,25 @@ concurrency:
   group: integration-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  provider-key-admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        selected: [0, 1]
+        sanitize: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Provider delegation and existing storage ownership
+        env:
+          TEST_PROVIDER_KEY: ${{ matrix.selected }}
+          SANITIZE: ${{ matrix.sanitize }}
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: bash test/run_app_data_export_runtime_test.sh
   host-tests:
     name: Host tests (${{ matrix.shard }})
     strategy:
@@ -38,6 +57,15 @@ jobs:
         run: |
           python -m unittest discover -s test -p host_ci_test.py -v
           python -m unittest discover -s test -p native_ci_test.py -v
+          python test/test_NATIVE_SD_CUSTODY_DESIGN.py -v
+          python test/paired_entry_plan_test.py -v
+          python test/native_diagnostic_drain.py
+          python scripts/recover_sdmmc_baseline.py
+      - name: Native IQ internal SRAM scope admission and allocation refusal
+        if: matrix.shard == 'normal' || matrix.shard == 'asan-2'
+        env:
+          SANITIZE: ${{ matrix.shard == 'asan-2' && '1' || '0' }}
+        run: bash test/run_iq_scope_test.sh
       - name: Source version guards
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
