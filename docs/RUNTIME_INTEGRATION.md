@@ -55,6 +55,33 @@ USB policy test changes in 62. It checks all 676,288 bytes against the
 original SHA-256 digest before writing. The earlier importer and its inputs
 remain accessible at 59's original commit.
 
+## Internal SRAM for native IQ products
+
+The failed [native build](https://github.com/michaelrolphone-cmyk/RiscRTE/actions/runs/50567721478)
+placed the end of `.dram0.bss` at `0x3fcb1400` on X4 and `0x3fcb1050` on
+Waveshare. Both overlapped the reserved IQ bank at `0x3fcb0000`. The CPU port
+reserved a complete provider table for each of three capabilities even on
+devices with no matching driver.
+
+Native IQ builds now count the validated device requests for resident workers,
+DMA and synchronization before registering any callbacks. Only those rows
+receive aligned, internal, byte-addressable SRAM. Their addresses remain
+stable until the port is destroyed, including during failed cleanup. An
+allocation failure refuses binding. No row falls back to external RAM.
+Non-IQ and legacy builds keep their fixed tables.
+
+With the X4 and Waveshare compiler selections, the Xtensa layout probe measured
+6,816 bytes for the port, down from 14,480. The three row sizes are 48, 56
+and 88 bytes respectively. The 32-slot platform limit bounds their combined
+payload at 2,816 bytes, plus up to three allocator headers and alignment
+padding. This bound covers a single port. The bank admission path can create
+a second temporary port. Only a linked target verifies placement, and only
+running the product can establish its minimum available heap.
+
+Run `bash test/run_iq_scope_test.sh` and `SANITIZE=1 bash test/run_iq_scope_test.sh`
+for admission, refusal and lifetime tests. The final ELF verifier still checks
+the original IQ bank and its instruction alias.
+
 ## Qualification
 
 The host suite exercises software only. Native build receipts apply to

@@ -306,6 +306,20 @@ bool Port::bind(RiscBoot::Runtime& runtime){
   if(bound_ || !available() || !hw_.now || !hw_.sleep || !hw_.gpioOpen || !hw_.gpioWrite || !hw_.gpioRead || !hw_.gpioPwm || !hw_.gpioClose ||
      !hw_.i2cOpen || !hw_.i2cTransfer || !hw_.i2cClose || !hw_.spiOpen || !hw_.spiBegin || !hw_.spiTransfer || !hw_.spiEnd || !hw_.spiClose)return false;
   bound_=true;runtime_=&runtime;
+  const auto& board=runtime.board();
+#if RISC_NATIVE_ESP_IDF && defined(RISC_ENABLE_RADIO_IQ)
+  // Preflight every row before registering any callback. Each selected row
+  // also consumes a distinct platform slot, including on multi-role devices.
+  size_t workers=0,dmas=0,syncs=0;
+  for(size_t n=0;n<board.deviceCount();++n){
+    const uint64_t id=board.deviceAt(n)->hardware.instance_id;
+    workers+=runtime.uses(id,RISC_RESIDENT_WORKER_CAPABILITY,1);
+    dmas+=runtime.uses(id,RISC_DMA_RESERVATION_CAPABILITY,1);
+    syncs+=runtime.uses(id,RISC_PROVIDER_SYNC_CAPABILITY,RISC_PROVIDER_SYNC_API_V1);
+  }
+  if(workers+dmas+syncs>RISC_PLATFORM_CAPACITY || !workers_.prepare(workers) ||
+     !dmas_.prepare(dmas) || !syncs_.prepare(syncs))return false;
+#endif
   clock_.base={1,sizeof(clock_.base),this,[](void* c)->uint64_t{auto& p=*static_cast<Port*>(c);return p.hw_.owner()?p.hw_.now():0;},
     [](void* c,uint32_t ms){auto& p=*static_cast<Port*>(c);if(p.hw_.owner())p.hw_.sleep(ms>5000?5000:ms);}};
   if(hw_.schedulerWait){
@@ -390,11 +404,10 @@ bool Port::bind(RiscBoot::Runtime& runtime){
     httpV2_={2,sizeof(httpV2_),this,httpOpenV2,httpAdvanceV2,httpReadV2,httpInfoV2,httpCloseV2};
     if(!runtime.registerPlatform(RISC_HTTP_CLIENT_CAPABILITY,2,RiscBoot::Runtime::Scope::Global,0,&httpV2_))return false;
   }
-  const auto& board=runtime.board();
   for(size_t n=0;n<board.deviceCount();++n){
     const auto& d=*board.deviceAt(n);const uint64_t id=d.hardware.instance_id;
     if(runtime.uses(id,RISC_DMA_RESERVATION_CAPABILITY,1)){
-      if(!hw_.dmaReservation||!hw_.dmaRoutes||dmaCount_==RuntimeProviders::GraphV2::kMaxModules)return false;
+      if(!hw_.dmaReservation||!hw_.dmaRoutes||dmaCount_>=dmas_.capacity())return false;
       const uint32_t routes=hw_.dmaRoutes(d.hardware);
       if(!routes||(routes&~RISC_DMA_ROUTES_ALL))return false;
       auto& c=dmas_[dmaCount_++];c.port=this;c.instance=id;c.routes=routes;
@@ -417,7 +430,7 @@ bool Port::bind(RiscBoot::Runtime& runtime){
       if(!runtime.registerPlatform(RISC_DMA_RESERVATION_CAPABILITY,1,RiscBoot::Runtime::Scope::Device,id,&c.api))return false;
     }
     if(runtime.uses(id,RISC_RESIDENT_WORKER_CAPABILITY,1)){
-      if(!hw_.residentWorker||workerCount_==RuntimeProviders::GraphV2::kMaxModules)return false;
+      if(!hw_.residentWorker||workerCount_>=workers_.capacity())return false;
       auto& c=workers_[workerCount_++];c.port=this;c.instance=id;
       c.api={1,sizeof(c.api),&c,
         [](void*x){auto&c=*static_cast<WorkerScope*>(x);return c.port->available()&&!c.port->sleepRetained_&&!c.port->transferring_&&c.port->hw_.residentWorker->owner();},
@@ -437,7 +450,7 @@ bool Port::bind(RiscBoot::Runtime& runtime){
       if(!runtime.registerPlatform(RISC_PSRAM_CACHE_CAPABILITY,1,RiscBoot::Runtime::Scope::Device,id,cache))return false;
     }
     if(runtime.uses(id,RISC_PROVIDER_SYNC_CAPABILITY,RISC_PROVIDER_SYNC_API_V1)){
-      if(syncCount_==SyncCapacity)return false;
+      if(syncCount_>=syncs_.capacity())return false;
       auto& c=syncs_[syncCount_++];c.port=this;c.instance=id;
       c.api={RISC_PROVIDER_SYNC_API_V1,sizeof(c.api),&c,syncOwner,syncCreate,syncTryLock,syncUnlock,syncDestroy};
       if(!runtime.registerPlatform(RISC_PROVIDER_SYNC_CAPABILITY,RISC_PROVIDER_SYNC_API_V1,RiscBoot::Runtime::Scope::Device,id,&c.api))return false;

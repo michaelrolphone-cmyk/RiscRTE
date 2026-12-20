@@ -101,6 +101,7 @@ uint32_t FakeEsp::getFlashChipSize()const{return flash.size();}
 void FakeEsp::restart(){++restarts;}
 uint32_t millis(){return ticks;}
 void vTaskDelay(unsigned n){ticks+=n*delayScale;if(++delays==unsafeAfterDelay)operationEnabled=false;}
+unsigned uxTaskGetStackHighWaterMark(void* task){assert(!task);return 1537;}
 esp_err_t esp_flash_read(esp_flash_t*,void* out,uint32_t off,uint32_t n){++nativeFlashReads;nativeFlashBytes+=n;if(off+n>flash.size())return -1;memcpy(out,flash.data()+off,n);return 0;}
 const esp_partition_t* esp_partition_find_first(esp_partition_type_t t,esp_partition_subtype_t st,const char* label){for(auto& p:table)if(p.type==t && p.subtype==st && !strcmp(label,p.label))return &p;return nullptr;}
 esp_err_t esp_partition_read(const esp_partition_t* p,size_t off,void* out,size_t n){
@@ -287,6 +288,13 @@ static std::vector<uint8_t> validatedBootloader(const char* path){
 #include "native_bank_app_data_export_admission.inc"
 #endif
 int main(int argc,char** argv){
+ risc_memory_heap_snapshot_v1 stack{sizeof(stack),RISC_MEMORY_STACK_HEADROOM,0,0,0};
+#if RISC_NATIVE_ESP_IDF
+ assert(RiscCpu::memoryHeap(&stack)==RISC_MEMORY_OK);
+ assert(stack.total_bytes==1537 && stack.free_bytes==1537 && stack.largest_block==1537);
+#else
+ assert(RiscCpu::memoryHeap(&stack)==RISC_MEMORY_UNSUPPORTED);
+#endif
 #ifdef RISC_PAIRED_APP_DATA_EXPANDED
  static_assert(RiscUpdate::StoreAbi==3 && RiscUpdate::StoreBytes==0x550000 && RiscUpdate::FirmwareBytes==0x260000);
  static_assert(RiscUpdate::StoreOffset[0]==0x2f0000 && RiscUpdate::StoreOffset[1]==0xaa0000);

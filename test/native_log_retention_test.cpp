@@ -57,6 +57,11 @@ esp_err_t usb_serial_jtag_driver_uninstall(){
 }
 bool usb_serial_jtag_is_driver_installed(){return installed;}
 bool usb_serial_jtag_is_connected(){return host;}
+esp_err_t usb_serial_jtag_wait_tx_done(uint32_t ticks){
+  assert(installed && core==installedCore && ticks==0);
+  // Only irqDrain advances the modeled endpoint. A poll cannot free TX space.
+  return queued.empty()?ESP_OK:ESP_ERR_TIMEOUT;
+}
 int usb_serial_jtag_read_bytes(void* data,uint32_t length,uint32_t ticks){
   assert(installed && length==1 && ticks==0);++rxReads;
   if(rx.empty())return 0;
@@ -86,12 +91,16 @@ int main(int argc,char**argv){
   }else if(scenario=="full-tx-ingress"){
     const uint8_t bytes[128]={};
     for(unsigned i=0;i<64;++i)assert(RiscPlatform::console.write(bytes,128)==128);
+    assert(queued.size()==txCapacity && RiscPlatform::console.availableForWrite()==0);
     RiscDiagnostics::line("diagnostic while full");
     rx.insert(rx.end(),hello.begin(),hello.end());
     ownerPoll();
     std::printf("full-tx ingress remaining=%zu hello_commits=%u\n",rx.size(),controlObservations);std::fflush(stdout);
     assert(rx.empty() && controlObservations==1);
+    irqDrain();
+    assert(queued.size()==txCapacity-64 && RiscPlatform::console.availableForWrite()==0);
     pump(1000);drainAll();assert(wire.find(response)!=std::string::npos);
+    assert(RiscPlatform::console.availableForWrite()==int(txCapacity));
   }else if(scenario=="partial-priority"){
     const std::string first(199,'d'),last="after reply";
     writeLimit=17;RiscDiagnostics::line(first.c_str());ownerPoll();

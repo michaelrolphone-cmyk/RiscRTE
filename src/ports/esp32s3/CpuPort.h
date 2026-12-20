@@ -20,6 +20,11 @@
 #include <RiscTimeSampleV1.h>
 #include <RiscRadioIqResourceV1.h>
 #include <RiscUsbPhyResourceV1.h>
+#if RISC_NATIVE_ESP_IDF && defined(RISC_ENABLE_RADIO_IQ)
+#include <esp_heap_caps.h>
+#include <new>
+#include <type_traits>
+#endif
 #ifndef RISC_NATIVE_STORAGE_CUSTODY
 #define RISC_NATIVE_STORAGE_CUSTODY 0
 #endif
@@ -207,9 +212,47 @@ class Port final {
   bool nativeDiscoveryBusy() const;
 #endif
   const RiscBoot::Runtime* runtime_=nullptr;
-  struct WorkerScope {Port*port=nullptr;uint64_t instance=0;risc_resident_worker_api_v1 api{};} workers_[RuntimeProviders::GraphV2::kMaxModules];
+  // Native IQ targets reserve a fixed internal bank. Allocate only the rows
+  // selected by the validated graph, still in internal SRAM. Entries never
+  // move after publication and follow the Port's retained-custody lifetime.
+  template<class T,size_t Limit> class ScopeTable {
+#if RISC_NATIVE_ESP_IDF && defined(RISC_ENABLE_RADIO_IQ)
+    T* rows_=nullptr;
+    size_t capacity_=0;
+   public:
+    ScopeTable()=default;
+    ScopeTable(const ScopeTable&)=delete;
+    ScopeTable& operator=(const ScopeTable&)=delete;
+    ~ScopeTable(){if(rows_)heap_caps_free(rows_);}
+    bool prepare(size_t count){
+      static_assert(std::is_trivially_destructible<T>::value,"Scope rows cannot own external resources");
+      static_assert(Limit<=SIZE_MAX/sizeof(T),"Scope allocation overflow");
+      if(rows_ || count>Limit)return false;
+      if(!count)return true;
+      void* storage=heap_caps_aligned_alloc(alignof(T),count*sizeof(T),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+      if(!storage)return false;
+      rows_=new(storage) T[count]();
+      capacity_=count;
+      return true;
+    }
+#else
+    T rows_[Limit]{};
+    static constexpr size_t capacity_=Limit;
+   public:
+#endif
+    size_t capacity()const{return capacity_;}
+    T& operator[](size_t i){return rows_[i];}
+    const T& operator[](size_t i)const{return rows_[i];}
+    T* begin(){return rows_;}
+    const T* begin()const{return rows_;}
+    T* end(){return capacity_?rows_+capacity_:rows_;}
+    const T* end()const{return capacity_?rows_+capacity_:rows_;}
+  };
+  struct WorkerScope {Port*port=nullptr;uint64_t instance=0;risc_resident_worker_api_v1 api{};};
+  ScopeTable<WorkerScope,RuntimeProviders::GraphV2::kMaxModules> workers_;
   size_t workerCount_=0;
-  struct DmaScope {Port*port=nullptr;uint64_t instance=0;uint32_t routes=0;risc_dma_reservation_api_v1 api{};} dmas_[RuntimeProviders::GraphV2::kMaxModules];
+  struct DmaScope {Port*port=nullptr;uint64_t instance=0;uint32_t routes=0;risc_dma_reservation_api_v1 api{};};
+  ScopeTable<DmaScope,RuntimeProviders::GraphV2::kMaxModules> dmas_;
   size_t dmaCount_=0;
   bool dmaIdle()const{return !hw_.dmaReservation||hw_.dmaReservation->idle();}
   bool residentWorkerIdle()const{return !hw_.residentWorker||hw_.residentWorker->idle();}
@@ -220,7 +263,8 @@ class Port final {
  #endif
     struct Lock { uint64_t token=0; bool held=false; } locks[RISC_PROVIDER_SYNC_MAX_LOCKS]{};
     risc_provider_sync_api_v1 api{};
-  } syncs_[SyncCapacity];
+  };
+  ScopeTable<Sync,SyncCapacity> syncs_;
   struct Gpio { Port* port=nullptr; uint64_t instance=0,input=0,output=0,pullup=0; risc_gpio_sdmmc_api_v1 api{}; } gpios_[16];
   struct StorageWork {Gpio*gpio=nullptr;risc_storage_work_scope_v1 scope{};
  #if RISC_NATIVE_STORAGE_CUSTODY

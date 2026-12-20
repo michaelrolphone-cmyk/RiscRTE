@@ -61,6 +61,11 @@ jobs:
           python test/paired_entry_plan_test.py -v
           python test/native_diagnostic_drain.py
           python scripts/recover_sdmmc_baseline.py
+      - name: Native IQ internal SRAM scope admission and allocation refusal
+        if: matrix.shard == 'normal' || matrix.shard == 'asan-2'
+        env:
+          SANITIZE: ${{ matrix.shard == 'asan-2' && '1' || '0' }}
+        run: bash test/run_iq_scope_test.sh
       - name: Source version guards
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
