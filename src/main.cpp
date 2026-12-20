@@ -311,6 +311,7 @@ void setup() {
 #endif
   RISC_STAGE_LOG("boot begin reset=%d wake=%lu setup_start_us=%llu",int(esp_reset_reason()),
                  (unsigned long)esp_sleep_get_wakeup_cause(),(unsigned long long)bootUs);
+  diagnosticLine("RiscRTE firmware " RISC_BUILD_VERSION);
   diagnosticLine(RISC_BUILD_IDENTITY);
   if(const uint32_t recovery=RiscCpu::NativeCrownRecovery::previousReason())
     diagnosticLine(recovery==1?"RTE_RECOVERY reset=crown-held-5000ms cleanup=bypassed":recovery==2?"RTE_RECOVERY reset=crown-exit-timeout cleanup=bypassed":"RTE_RECOVERY reset=crown-control-fault cleanup=bypassed");
@@ -388,6 +389,14 @@ void setup() {
     RiscBankStore::rejectBoot();
 #endif
     return; }
+#if RISC_NATIVE_STANDALONE_APP_DATA
+#if defined(RISC_PAIRED_BANKS) || !defined(RISC_PAIRED_APP_DATA) || !RISC_NATIVE_APP_DATA_MOUNT
+#error Standalone AppData requires explicit fenced AppData and a non-paired product
+#endif
+  const bool standaloneAppDataReady=RiscAppData::prepare(isOwner,[](){return cpu.providerStorageSafe();});
+  diagnosticFormat("RTE_STORAGE appdata=%s format_and_grow=disabled",standaloneAppDataReady?"mounted":"unavailable");
+  if(!standaloneAppDataReady)return; // No app receives an advertised writable store after a failed mount.
+#endif
 #ifdef RISC_PAIRED_BANKS
 #ifdef RISC_PAIRED_APP_DATA
   bool appDataReady;

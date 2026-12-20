@@ -1,5 +1,18 @@
 #pragma once
 #include <cstddef>
+// Early scene compositions selected this spelling. Both flags must resolve to
+// the same bounded cohort. Legacy internal DRAM targets retain fixed storage.
+#ifdef RISC_RUNTIME_PROVIDER_CAPACITY
+#if defined(ESP_PLATFORM) && !defined(RISC_PAIRED_BANKS) && !defined(RISC_RUNTIME_METADATA_PSRAM)
+#error "Explicit scene provider capacity requires paired banks or PSRAM metadata"
+#endif
+#if defined(RISC_PROVIDER_CAPACITY) && RISC_PROVIDER_CAPACITY != RISC_RUNTIME_PROVIDER_CAPACITY
+#error "Conflicting provider capacity selections"
+#endif
+#ifndef RISC_PROVIDER_CAPACITY
+#define RISC_PROVIDER_CAPACITY RISC_RUNTIME_PROVIDER_CAPACITY
+#endif
+#endif
 namespace RiscLimits {
 // Cohort-capable targets already retain their Runtime metadata in PSRAM.
 // Preserve the exact legacy bounds where Runtime is statically placed in scarce

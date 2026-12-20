@@ -1,5 +1,8 @@
 #include "diagnostics/Performance.h"
 #ifdef ESP_PLATFORM
+#if defined(RISC_ENABLE_TIME_SAMPLE) && RISC_ENABLE_TIME_SAMPLE
+#include "NativeAsyncTimeSample.h"
+#endif
 #include "CpuPort.h"
 #include "CooperativeDelay.h"
 #include "NativeSleep.h"
@@ -41,6 +44,9 @@ extern "C" __attribute__((used)) const uint32_t risc_tcp_listener_abi=1;
 #include <driver/spi_master.h>
 #include <esp_timer.h>
 #include "NativeRealtime.h"
+#if RISC_NATIVE_ESP_IDF
+#include "NativePsramCache.h"
+#endif
 #include <esp_sleep.h>
 #include <esp_rom_gpio.h>
 #include <soc/gpio_sig_map.h>
@@ -56,6 +62,10 @@ extern "C" const uint32_t risc_usb_phy_resource_enabled=1;
 #include "NativeSdmmc.h"
 #include "NativeStorageWorker.h"
 extern "C" __attribute__((used)) const uint32_t risc_sdmmc_host_abi=1;
+#endif
+#if RISC_NATIVE_ESP_IDF
+#include "NativeResidentWorker.h"
+#include "NativeDmaReservation.h"
 #endif
 namespace RiscCpu { namespace {
 bool (*ownerTask)()=nullptr;
@@ -118,6 +128,9 @@ bool i2cClose(uint8_t physical){
 }
 #include "NativeSpi.inc"
 bool deepReady(){
+#if RISC_NATIVE_ESP_IDF
+  if(!NativeResidentWorker::authority.idle()||!NativeDma::authority.idle())return false;
+#endif
 #if RISC_ENABLE_SDMMC
   if(!NativeStorageWorker::idle() || !NativeSdmmc::closed())return false;
 #endif
@@ -134,15 +147,20 @@ bool deepReady(){
 #endif
 #ifdef RISC_PAIRED_BANKS
   if(!RiscBankStore::exitSafe())return false;
-#ifdef RISC_PAIRED_APP_DATA
-  if(!RiscAppData::exitSafe())return false;
 #endif
+#ifdef RISC_PAIRED_APP_DATA
+  // Standalone AppData has the same writer/custody barrier as paired products.
+  // Sleep must not suspend an in-flight replacement or retained mount.
+  if(!RiscAppData::exitSafe())return false;
 #endif
   for(const auto& state:spi)if(state.held || state.pending)return false;
   return true;
 }
 bool wakeValid(uint8_t pin){return GPIO_IS_VALID_GPIO(pin);}
 bool lightSleep(uint32_t* cause){
+#if RISC_NATIVE_ESP_IDF
+  if(!NativeResidentWorker::authority.idle()||!NativeDma::authority.idle())return false;
+#endif
 #if RISC_ENABLE_SDMMC
   if(!NativeStorageWorker::idle() || !NativeSdmmc::idle())return false;
 #endif
@@ -158,9 +176,11 @@ bool lightSleep(uint32_t* cause){
 #endif
 #ifdef RISC_PAIRED_BANKS
   if(!RiscBankStore::exitSafe())return false;
-#ifdef RISC_PAIRED_APP_DATA
-  if(!RiscAppData::exitSafe())return false;
 #endif
+#ifdef RISC_PAIRED_APP_DATA
+  // Standalone AppData has the same writer/custody barrier as paired products.
+  // Sleep must not suspend an in-flight replacement or retained mount.
+  if(!RiscAppData::exitSafe())return false;
 #endif
   for(const auto& state:spi)if(state.held || state.pending)return false;
   if(!NativeCrownRecovery::pause())return false;
@@ -179,7 +199,12 @@ bool nativeBackgroundResourceTry(){return !xPortInIsrContext()&&ownerTask&&owner
 void nativeBackgroundResourceEnd(){if(!xPortInIsrContext()&&ownerTask&&ownerTask())NativeRadioAsync::endShared();}
 // Optional build-owned implementation; ordinary Runtime has no panel backend.
 const DisplayBackend* selectedDisplayBackend() __attribute__((weak));
+// Optional compiled board policy; absence grants no DMA route authority.
+uint32_t selectedDmaRoutes(const risc_hardware_device_v1&) __attribute__((weak));
 Hardware nativeHardware(bool (*owner)()){
+#if RISC_NATIVE_ESP_IDF
+  if(!NativeDma::configure(owner))return {};
+#endif
   ownerTask=owner;
   resourceOwner.configure([](){return !xPortInIsrContext() && ownerTask && ownerTask();},NativeRadioAsync::tryShared,NativeRadioAsync::endShared,NativeRadioAsync::sharedPhaseReady,NativeRadioAsync::sharedReady);
   Hardware hardware{[](){return !xPortInIsrContext() && ownerTask && ownerTask();},[]()->uint64_t{return uint64_t(esp_timer_get_time())/1000;},
@@ -244,18 +269,34 @@ Hardware nativeHardware(bool (*owner)()){
   NativeTcpListener::configure(hardware.owner,[](){
     uint8_t state=0,station[12]{},ap[12]{};int8_t rssi=0;
     return NativeRadioAsync::state(&state,&rssi) && state==2 && NativeRadioAsync::addresses(station,ap) &&
-      (station[0]||station[1]||station[2]||station[3]);
+      ((station[0]||station[1]||station[2]||station[3])
+#if RISC_NATIVE_CAPTIVE_PORTAL
+       || (ap[0]==192 && ap[1]==168 && ap[2]==4 && ap[3]==1)
+#endif
+      );
   });
   hardware.tcpListener=NativeTcpListener::backend();
 #endif
   hardware.i2sOpenRx=NativeI2s::openRx;hardware.i2sRead=NativeI2s::read;hardware.i2sStandardOpen=NativeI2s::openStandard;
-#ifdef RISC_ENABLE_HTTP
-  NativeHttp::configure(hardware.owner,[](){
+#if defined(RISC_ENABLE_TIME_SAMPLE) && RISC_ENABLE_TIME_SAMPLE
+  NativeAsyncTimeSample::prepare(hardware.owner,[](){
     uint8_t state=0,station[12]{},ap[12]{};int8_t rssi=0;
     return NativeRadioAsync::state(&state,&rssi) && state==2 && NativeRadioAsync::addresses(station,ap) &&
       (station[0]||station[1]||station[2]||station[3]);
   });
-  hardware.httpClient=NativeHttp::api();hardware.httpIdle=NativeHttp::idle;hardware.httpSafe=NativeHttp::safe;
+  hardware.timeSample=NativeAsyncTimeSample::api();hardware.timeSampleIdle=NativeAsyncTimeSample::idle;hardware.timeSampleSafe=NativeAsyncTimeSample::safe;
+#endif
+#ifdef RISC_ENABLE_HTTP
+  NativeHttp::configure(hardware.owner,[](){
+    uint8_t state=0,station[12]{},ap[12]{};int8_t rssi=0;
+    return NativeRadioAsync::state(&state,&rssi) && state==2 && NativeRadioAsync::addresses(station,ap) &&
+      ((station[0]||station[1]||station[2]||station[3])
+#if RISC_NATIVE_CAPTIVE_PORTAL
+       || (ap[0]==192 && ap[1]==168 && ap[2]==4 && ap[3]==1)
+#endif
+      );
+  });
+  hardware.httpClient=NativeHttp::api();hardware.httpClientV2=NativeHttp::apiV2();hardware.httpIdle=NativeHttp::idle;hardware.httpSafe=NativeHttp::safe;
 #endif
 #ifdef RISC_PAIRED_BANKS
   hardware.maintenanceIdle=[](){return RiscBankStore::exitSafe()
@@ -265,6 +306,15 @@ Hardware nativeHardware(bool (*owner)()){
     ;};
 #endif
   hardware.deepWakeSetValid=NativeSleep::setValid;hardware.deepWakeSetArm=NativeSleep::setArm;hardware.deepWakeSetClear=NativeSleep::setClear;
+  #if RISC_NATIVE_ESP_IDF
+  NativeResidentWorker::configure(owner);
+  hardware.residentWorker=&NativeResidentWorker::authority;
+  hardware.dmaReservation=&NativeDma::authority;
+  hardware.dmaRoutes=selectedDmaRoutes?selectedDmaRoutes:nullptr;
+#endif
+#if RISC_NATIVE_ESP_IDF
+  hardware.psramCache=NativePsramCache::api();
+#endif
   return hardware;
 }
 }

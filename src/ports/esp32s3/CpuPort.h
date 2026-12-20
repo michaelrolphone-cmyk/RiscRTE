@@ -10,9 +10,14 @@
 #include <RiscHciControllerStatusV1.h>
 #include <RiscPlatformClockWaitV1.h>
 #include <RiscProviderSyncV1.h>
+#include <RiscPsramCacheV1.h>
+#include "runtime/workers/ResidentWorker.h"
+#include "runtime/dma/DmaReservation.h"
 #include "runtime/storage/StorageWorker.h"
 #include <RiscStorageWorkerAdmissionV1.h>
 #include <RiscHttpTimeV1.h>
+#include <RiscHttpClientV2.h>
+#include <RiscTimeSampleV1.h>
 #include <RiscRadioIqResourceV1.h>
 #include <RiscUsbPhyResourceV1.h>
 #ifndef RISC_NATIVE_STORAGE_CUSTODY
@@ -77,6 +82,7 @@ struct Hardware {
   bool (*i2sOpenRx)(uint8_t,uint8_t,uint8_t,uint32_t)=nullptr;
   bool (*i2sRead)(uint8_t,int16_t*,size_t,size_t*,uint32_t)=nullptr;
   const risc_http_client_v1* httpClient=nullptr;
+  const risc_http_client_v2* httpClientV2=nullptr;
   bool (*httpIdle)()=nullptr;
   bool (*httpSafe)()=nullptr;
   // Generic native mutation exclusion; healthy activity need not revoke KV.
@@ -133,6 +139,16 @@ struct Hardware {
   bool (*deepPrepare)()=nullptr;
   bool (*deepCancel)()=nullptr;
   const DisplayBackend* displayBackend=nullptr;
+  RiscWorkers::ResidentWorker* residentWorker=nullptr; // native, explicitly selected per device
+  // Selected board policy over the already validated device descriptor. No
+  // implicit route authority follows from requesting the capability.
+  uint32_t (*dmaRoutes)(const risc_hardware_device_v1&)=nullptr;
+  RiscDma::Reservation* dmaReservation=nullptr; // explicitly selected device-scoped SDK authority
+  const risc_psram_cache_v1* psramCache=nullptr; // explicit qualified native config only
+
+  const risc_time_sample_api_v1* timeSample=nullptr;
+  bool (*timeSampleIdle)()=nullptr;
+  bool (*timeSampleSafe)()=nullptr;
 };
 // Compiled-in custody seam only. No SDK export, application grant or default
 // selection. Hooks run only on the native owner and must outlive attachment.
@@ -191,6 +207,12 @@ class Port final {
   bool nativeDiscoveryBusy() const;
 #endif
   const RiscBoot::Runtime* runtime_=nullptr;
+  struct WorkerScope {Port*port=nullptr;uint64_t instance=0;risc_resident_worker_api_v1 api{};} workers_[RuntimeProviders::GraphV2::kMaxModules];
+  size_t workerCount_=0;
+  struct DmaScope {Port*port=nullptr;uint64_t instance=0;uint32_t routes=0;risc_dma_reservation_api_v1 api{};} dmas_[RuntimeProviders::GraphV2::kMaxModules];
+  size_t dmaCount_=0;
+  bool dmaIdle()const{return !hw_.dmaReservation||hw_.dmaReservation->idle();}
+  bool residentWorkerIdle()const{return !hw_.residentWorker||hw_.residentWorker->idle();}
   struct Sync {
     Port* port=nullptr; uint64_t instance=0;
  #if RISC_NATIVE_STORAGE_CUSTODY
@@ -257,12 +279,16 @@ class Port final {
   risc_platform_clock_wait_v1 clock_{};
   risc_realtime_control_api_v1 realtime_{};
   risc_http_client_time_v1 http_{};
+  risc_http_client_v2 httpV2_{};
   RiscBoot::EntropyBackend entropy_{};
   static int32_t entropyFill(void*,uint64_t,void*,uint32_t);
   bool entropyIdle(uint64_t owner=0) const;
   bool entropySafe() const;
   RiscBoot::TcpListenerBackend tcp_{};
   static int32_t tcpConnect(void*,uint64_t,const risc_tcp_listen_v1*,uint64_t*);
+  static int32_t udpBind(void*,uint64_t,const risc_tcp_listen_v1*,uint64_t*);
+  static int32_t udpReceive(void*,uint64_t,uint64_t,void*,uint32_t,uint32_t*,risc_tcp_listen_v1*);
+  static int32_t udpSend(void*,uint64_t,uint64_t,const void*,uint32_t,const risc_tcp_listen_v1*);
   static int32_t tcpConnected(void*,uint64_t,uint64_t);
   static int32_t tcpListen(void*,uint64_t,const risc_tcp_listen_v1*,uint64_t*);
   static int32_t tcpAccept(void*,uint64_t,uint64_t,uint64_t*);
@@ -349,6 +375,15 @@ class Port final {
   static bool radioScanStart(void*,uint64_t);
   static bool radioScanPoll(void*,uint64_t,garden_radio_scan_result_v1*);
   static bool radioScanCancel(void*,uint64_t);
+  static int32_t httpOpenV2(void*,const risc_http_request_v2*,uint64_t*);
+  static int32_t httpAdvanceV2(void*,uint64_t);
+  static int32_t httpReadV2(void*,uint64_t,void*,uint32_t,uint32_t*);
+  static int32_t httpInfoV2(void*,uint64_t,risc_http_response_v2*);
+  static int32_t httpCloseV2(void*,uint64_t);
+  static int32_t timeSampleOpen(void*,const risc_time_sample_request_v1*,uint64_t*);
+  static int32_t timeSampleStep(void*,uint64_t,risc_time_sample_v1*);
+  static int32_t timeSampleClose(void*,uint64_t);
+  risc_time_sample_api_v1 timeSample_{};
   static int32_t httpOpen(void*,const risc_http_request_v1*,uint64_t*);
   static int32_t httpOpenWithTime(void*,const risc_http_request_v1*,const char*,uint64_t*);
   static int32_t httpRead(void*,uint64_t,void*,uint32_t,uint32_t*);
